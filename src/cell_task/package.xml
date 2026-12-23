@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>cell_task</name>
+  <version>0.1.0</version>
+  <description>
+    The task layer of the UR5e cell: the pick-and-place sequence and the node
+    that drives it. The sequence itself is plain Python with no ROS
+    dependency, so it is tested without a robot or a simulator.
+  </description>
+  <maintainer email="ml3280199@gmail.com">Matias Lopez</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>rclpy</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the development image
+        run: docker build -f docker/Dockerfile -t ur5e-cell:ci .
+
+      - name: colcon build
+        run: |
+          docker run --rm -v "$PWD":/ws -w /ws ur5e-cell:ci \
+            bash -c 'source /opt/ros/jazzy/setup.bash && \
+                     colcon build --symlink-install --event-handlers console_direct+'
+
+      - name: colcon test
+        run: |
+          docker run --rm -v "$PWD":/ws -w /ws ur5e-cell:ci \
+            bash -c 'source /opt/ros/jazzy/setup.bash && \
+                     source install/setup.bash && \
+                     colcon test --return-code-on-test-failure \
+                                 --event-handlers console_direct+'
+
+      - name: Test results
+        if: always()
+        run: |
+          docker run --rm -v "$PWD":/ws -w /ws ur5e-cell:ci \
+            bash -c 'source /opt/ros/jazzy/setup.bash && colcon test-result --verbose'

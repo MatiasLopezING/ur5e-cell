@@ -1,0 +1,54 @@
+# Reproducible environment for the cell.
+#
+# Day to day you will probably work natively in WSL, which is faster and has
+# no graphics plumbing. This file exists so that the project can be brought up
+# on any machine with one command, and so CI builds the same image you do.
+#
+#   docker compose build
+#   docker compose run --rm dev
+#
+# Graphics: the volumes and environment below forward X11 and Wayland through
+# WSLg, so RViz and Gazebo windows open on the Windows desktop. On a native
+# Linux host, run `xhost +local:docker` once per session instead.
+
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: ur5e-cell:dev
+    container_name: ur5e-cell-dev
+    stdin_open: true
+    tty: true
+    network_mode: host
+    ipc: host
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}
+      - XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir
+      - PULSE_SERVER=${PULSE_SERVER:-}
+      - LIBGL_ALWAYS_SOFTWARE=0
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+    volumes:
+      - .:/ws
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /mnt/wslg:/mnt/wslg
+    working_dir: /ws
+    command: bash
+
+  # Milestone 5, not before. URSim is Universal Robots' own offline simulator:
+  # the same controller software that runs on a real UR, in a container. The
+  # ROS 2 driver cannot tell it apart from the physical robot.
+  #
+  # Uncomment when you get there, then open http://localhost:6080/vnc.html
+  # for the teach pendant.
+  #
+  # ursim:
+  #   image: universalrobots/ursim_e-series
+  #   container_name: ursim
+  #   ports:
+  #     - "5900:5900"   # VNC
+  #     - "6080:6080"   # browser VNC
+  #     - "30001-30004:30001-30004"  # primary / secondary / RTDE interfaces
+  #   environment:
+  #     - ROBOT_MODEL=UR5
