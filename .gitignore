@@ -19,3 +19,15 @@ __pycache__/
 *.bag
 *.db3
 *.mcap
+
+# secrets - never commit these
+token
+token.*
+*.token
+*_token*
+.env
+.env.*
+*.pem
+*.key
+credentials*
+secrets*
