@@ -1,0 +1,26 @@
+# Configuration of the cell that is ours rather than Universal Robots'.
+#
+# home_pose was not chosen by eye. The configuration gz_ros2_control boots the
+# arm into has a rank-deficient Jacobian, so this pose was picked by sweeping
+# the tool-pointing-down part of the workspace and taking the configuration with
+# the highest Yoshikawa manipulability. ADR-005 records the search and why it
+# matters. The figures are reproduced in cell_kinematics' tests, so a change
+# here that lands on a singularity will fail the build.
+
+/**:
+  ros__parameters:
+    # Joint positions in kinematic order: shoulder_pan, shoulder_lift, elbow,
+    # wrist_1, wrist_2, wrist_3. In radians.
+    #   degrees:    0.0, -70.0, 85.0, -92.5, -90.0, 0.0
+    #   Yoshikawa:  0.1032       condition number: 8.69
+    #   tool:       0.600 m in front of the base, 0.342 m up, pointing down
+    home_pose: [0.0, -1.2217, 1.4835, -1.6144, -1.5708, 0.0]
+
+    # Below this manipulability the cell treats a configuration as too close to
+    # a singularity to attempt a Cartesian move from. 0.02 is roughly a fifth of
+    # the home pose's value, which leaves room to work while still catching the
+    # wrist and elbow alignments well before joint speeds run away.
+    singularity_threshold: 0.02
+
+    # Matches the URDF's tf_prefix. Empty for a single-arm cell.
+    tf_prefix: ""
