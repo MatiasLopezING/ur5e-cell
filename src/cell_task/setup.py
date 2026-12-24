@@ -19,7 +19,8 @@ setup(
     tests_require=["pytest"],
     entry_points={
         "console_scripts": [
-            # Added in milestone 4, once MoveIt is planning.
+            "scene_builder = cell_task.scene_node:main",
+            # Added in milestone 4, once the task layer drives MoveIt.
             # "pick_place = cell_task.node:main",
         ],
     },
