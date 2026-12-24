@@ -27,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-ur \
       ros-jazzy-ur-description \
+      ros-jazzy-ur-robot-driver \
       ros-jazzy-ur-simulation-gz \
       ros-jazzy-moveit \
       ros-jazzy-ros-gz \
