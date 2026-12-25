@@ -1,0 +1,41 @@
+# The gripper's controller.
+#
+# position_controllers/GripperActionController is the classic one: it speaks
+# control_msgs/action/GripperCommand, which is the same action MoveIt's own
+# gripper plugin sends. Driving it by hand now therefore costs nothing later;
+# when MoveIt is given the end effector it will talk to this same controller
+# without a line changing.
+#
+# allow_stalling is the parameter that makes grasping work at all. A gripper
+# closing on a part never reaches its commanded position: the part stops it
+# short. Without this the action would wait for a position that can never
+# arrive and then report failure on a grasp that actually succeeded. With it,
+# the controller watches the finger's velocity, and once the finger has been
+# below stall_velocity_threshold for stall_timeout it reports success. In
+# other words a stall is not a fault here, it is the evidence that something
+# is being held.
+controller_manager:
+  ros__parameters:
+    gripper_controller:
+      type: position_controllers/GripperActionController
+
+gripper_controller:
+  ros__parameters:
+    joint: left_finger_joint
+
+    # The right finger is a mimic joint and is driven by the leader, so it is
+    # deliberately absent: this controller takes one joint, and ros2_control
+    # forbids a command interface on a mimic joint.
+
+    # Half a millimetre. The fingers are commanded to a half-aperture, so this
+    # is the tolerance on each face, a millimetre on the aperture.
+    goal_tolerance: 0.0005
+
+    # Newtons at the finger. Enough to hold a 0.125 kg cube against gravity
+    # with friction to spare, far short of what would launch it across the
+    # world when the contact solver has a bad step.
+    max_effort: 50.0
+
+    allow_stalling: true
+    stall_velocity_threshold: 0.001
+    stall_timeout: 0.3

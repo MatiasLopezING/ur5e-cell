@@ -1,0 +1,186 @@
+<?xml version="1.0"?>
+<!--
+  A parallel-jaw gripper, made of a palm and two prismatic fingers that close
+  on the centre line.
+
+  Why this and not a Robotiq 2F-85
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  The 2F-85 is the obvious choice on paper and the wrong one here. Its jaws are
+  driven by a four-bar linkage, which is a closed kinematic chain; ros2_control
+  supports only serial chains plus mimic joints, so the linkage has to be
+  approximated anyway. In simulation those approximations are what make it
+  notorious. The jaws jitter, pass through parts, or hold nothing. On top of
+  that ros2_robotiq_gripper has no Jazzy release at all, only source.
+
+  A prismatic parallel jaw is the honest simulation of a gripper, two fingers
+  that travel in a straight line and press. It is also what a large share of
+  real industrial grippers are.
+
+  The convention for the joint value
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  A finger's position is its half-opening in metres, measured from the centre
+  line. The aperture is twice it. Closed is 0.0, wide open is `stroke`. That
+  makes every number in the configuration mean something physical. To hold a
+  50 mm cube you command 0.025, and to squeeze it you command slightly less.
+
+  Why one joint is commanded and the other mimics it
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Both controllers that ship in ros2_controllers, position_controllers/
+  GripperActionController and parallel_gripper_controller's, take `joint` as a
+  single string, so one controller drives one joint. A symmetric two-finger
+  gripper therefore has to be one commanded joint and one follower, which is
+  what the URDF <mimic> tag is for. The follower carries state interfaces but
+  no command interface, as ros2_control requires.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="parallel_gripper" params="
+      prefix
+      parent
+      stroke:=0.04
+      finger_length:=0.06
+      finger_width:=0.012
+      finger_thickness:=0.016
+      palm_height:=0.030
+      palm_width:=0.075
+      palm_depth:=0.060
+      palm_mass:=0.35
+      finger_mass:=0.05
+      effort:=60.0
+      velocity:=0.08
+      friction:=1.5
+      *origin">
+
+    <!-- The palm hangs off whatever it is mounted to, usually tool0. -->
+    <joint name="${prefix}gripper_mount_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${prefix}gripper_palm"/>
+      <xacro:insert_block name="origin"/>
+    </joint>
+
+    <link name="${prefix}gripper_palm">
+      <visual>
+        <origin xyz="0 0 ${palm_height / 2}"/>
+        <geometry><box size="${palm_depth} ${palm_width} ${palm_height}"/></geometry>
+        <material name="${prefix}gripper_body"><color rgba="0.25 0.27 0.30 1.0"/></material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 ${palm_height / 2}"/>
+        <geometry><box size="${palm_depth} ${palm_width} ${palm_height}"/></geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 ${palm_height / 2}"/>
+        <mass value="${palm_mass}"/>
+        <!-- Solid box, I = m/12 * (b^2 + c^2) about each axis. -->
+        <inertia
+          ixx="${palm_mass * (palm_width * palm_width + palm_height * palm_height) / 12.0}"
+          iyy="${palm_mass * (palm_depth * palm_depth + palm_height * palm_height) / 12.0}"
+          izz="${palm_mass * (palm_depth * palm_depth + palm_width * palm_width) / 12.0}"
+          ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+
+    <!--
+      One finger macro used twice. `side` is +1 for the finger that travels
+      towards +y and -1 for its mirror, so both read the same joint value as a
+      half-opening and the pair stays symmetric about the centre line.
+    -->
+    <xacro:macro name="finger" params="name side mimic_of:=''">
+      <link name="${prefix}${name}_finger">
+        <visual>
+          <origin xyz="0 ${side * finger_width / 2} ${finger_length / 2}"/>
+          <geometry>
+            <box size="${finger_thickness} ${finger_width} ${finger_length}"/>
+          </geometry>
+          <material name="${prefix}gripper_finger"><color rgba="0.70 0.72 0.75 1.0"/></material>
+        </visual>
+        <collision>
+          <origin xyz="0 ${side * finger_width / 2} ${finger_length / 2}"/>
+          <geometry>
+            <box size="${finger_thickness} ${finger_width} ${finger_length}"/>
+          </geometry>
+        </collision>
+        <inertial>
+          <origin xyz="0 ${side * finger_width / 2} ${finger_length / 2}"/>
+          <mass value="${finger_mass}"/>
+          <inertia
+            ixx="${finger_mass * (finger_width * finger_width + finger_length * finger_length) / 12.0}"
+            iyy="${finger_mass * (finger_thickness * finger_thickness + finger_length * finger_length) / 12.0}"
+            izz="${finger_mass * (finger_thickness * finger_thickness + finger_width * finger_width) / 12.0}"
+            ixy="0" ixz="0" iyz="0"/>
+        </inertial>
+      </link>
+
+      <joint name="${prefix}${name}_finger_joint" type="prismatic">
+        <parent link="${prefix}gripper_palm"/>
+        <child link="${prefix}${name}_finger"/>
+        <!-- Fingers continue outward from the far face of the palm. -->
+        <origin xyz="0 0 ${palm_height}"/>
+        <axis xyz="0 ${side} 0"/>
+        <limit lower="0.0" upper="${stroke}" effort="${effort}" velocity="${velocity}"/>
+        <xacro:if value="${mimic_of != ''}">
+          <mimic joint="${mimic_of}" multiplier="1.0" offset="0.0"/>
+        </xacro:if>
+      </joint>
+
+      <!-- Fingers have to bite. Gazebo's default friction will not hold a part. -->
+      <gazebo reference="${prefix}${name}_finger">
+        <collision>
+          <surface>
+            <friction>
+              <ode><mu>${friction}</mu><mu2>${friction}</mu2></ode>
+            </friction>
+            <contact><ode><kp>1e6</kp><kd>1.0</kd></ode></contact>
+          </surface>
+        </collision>
+      </gazebo>
+    </xacro:macro>
+
+    <!--
+      The right finger follows the left one exactly. Its axis already points
+      the other way, so a multiplier of one makes the pair open and close
+      symmetrically about the centre line.
+    -->
+    <xacro:finger name="left"  side="1"/>
+    <xacro:finger name="right" side="-1" mimic_of="${prefix}left_finger_joint"/>
+
+    <!--
+      The frame a grasp is actually planned to, on the centre line, level with
+      the middle of the fingers. Every motion in this cell was aimed at tool0
+      while there was no tool; with a gripper the point that matters is the one
+      between the jaws, and this is it.
+    -->
+    <link name="${prefix}grasp_link"/>
+    <joint name="${prefix}grasp_joint" type="fixed">
+      <parent link="${prefix}gripper_palm"/>
+      <child link="${prefix}grasp_link"/>
+      <origin xyz="0 0 ${palm_height + finger_length / 2}"/>
+    </joint>
+
+    <!--
+      A hardware component of its own, alongside the arm's. The follower joint
+      carries state interfaces but no command interface, because ros2_control requires
+      that of a mimic joint, and gz_ros2_control drives it from the leader.
+    -->
+    <ros2_control name="${prefix}GripperSystem" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <joint name="${prefix}left_finger_joint">
+        <command_interface name="position">
+          <param name="min">0.0</param>
+          <param name="max">${stroke}</param>
+        </command_interface>
+        <state_interface name="position"><param name="initial_value">${stroke}</param></state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+      <joint name="${prefix}right_finger_joint">
+        <state_interface name="position"><param name="initial_value">${stroke}</param></state_interface>
+        <state_interface name="velocity"/>
+        <state_interface name="effort"/>
+      </joint>
+    </ros2_control>
+
+  </xacro:macro>
+</robot>
