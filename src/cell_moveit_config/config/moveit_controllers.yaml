@@ -1,0 +1,37 @@
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+
+trajectory_execution:
+  allowed_execution_duration_scaling: 1.2
+  allowed_goal_duration_margin: 0.5
+  allowed_start_tolerance: 0.01
+  # Left off for the same reason upstream leaves it off. The scaled trajectory
+  # controller can slow a trajectory down on purpose, and the monitor reads
+  # that as an overrun and aborts a goal that was going to succeed.
+  execution_duration_monitoring: false
+
+moveit_simple_controller_manager:
+  controller_names:
+    - scaled_joint_trajectory_controller
+    - gripper_controller
+
+  scaled_joint_trajectory_controller:
+    action_ns: follow_joint_trajectory
+    type: FollowJointTrajectory
+    default: true
+    joints:
+      - shoulder_pan_joint
+      - shoulder_lift_joint
+      - elbow_joint
+      - wrist_1_joint
+      - wrist_2_joint
+      - wrist_3_joint
+
+  # The gripper speaks a different action from the arm. GripperCommand carries
+  # one position and one effort rather than a trajectory, which is the whole
+  # reason the controller chosen in ADR-008 was the one that speaks it.
+  gripper_controller:
+    action_ns: gripper_cmd
+    type: GripperCommand
+    default: true
+    joints:
+      - left_finger_joint

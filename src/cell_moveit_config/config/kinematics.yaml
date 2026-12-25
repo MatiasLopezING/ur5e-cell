@@ -1,0 +1,17 @@
+# Both groups get a solver. ur_manipulator comes from the upstream macro and
+# is kept working; cell_manipulator is the one the cell plans with, and it
+# ends at grasp_link rather than tool0.
+#
+# KDL is numerical and iterative. It is what upstream uses and it is adequate
+# here, but it is worth knowing that it can fail to find a solution that an
+# analytic solver would find, particularly near the singular configurations
+# this project spends its time measuring.
+ur_manipulator:
+  kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
+  kinematics_solver_search_resolution: 0.005
+  kinematics_solver_timeout: 0.005
+
+cell_manipulator:
+  kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
+  kinematics_solver_search_resolution: 0.005
+  kinematics_solver_timeout: 0.005

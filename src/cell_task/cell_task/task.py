@@ -2,8 +2,9 @@
 
 Deliberately free of ROS: no rclpy import anywhere in this file. The sequence
 is the part worth testing, and testing it should not need a running robot, a
-simulator or a ROS graph. `node.py` is the thin layer that connects this to
-MoveIt.
+simulator or a ROS graph. The motion nodes in this package are the thin layer
+that connects it to MoveIt. Nothing drives this sequence yet; milestone 4 is
+where it starts driving them.
 
 This is the same separation the arm project used for its kinematics, and the
 reason is the same: logic that only depends on its inputs can be checked in

@@ -1,0 +1,33 @@
+# MoveIt needs acceleration limits to put a trajectory in time. The robot
+# itself has none, only torque limits, so these are a choice rather than a
+# specification.
+#
+# The arm's values match what ur_moveit_config uses, which is deliberately
+# conservative. The finger's are ours. A finger travels 40 mm, so 0.5 m/s2
+# brings it across its whole stroke in about four tenths of a second, which is
+# brisk for a gripper and gentle enough that the contact solver is not asked
+# to resolve an impact when the jaws meet a part.
+joint_limits:
+  shoulder_pan_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  shoulder_lift_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  elbow_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  wrist_1_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  wrist_2_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  wrist_3_joint:
+    has_acceleration_limits: true
+    max_acceleration: 5.0
+  left_finger_joint:
+    has_velocity_limits: true
+    max_velocity: 0.08
+    has_acceleration_limits: true
+    max_acceleration: 0.5
