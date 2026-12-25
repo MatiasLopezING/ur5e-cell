@@ -25,3 +25,21 @@
 
     # Matches the URDF's tf_prefix. Empty for a single-arm cell.
     tf_prefix: ""
+
+    # The workpiece, and how the tool comes at it. ADR-007 chose 0.60 m in
+    # front of the base by computing what a straight descent costs there, not
+    # by eye: 3.3 % of the fastest joint's limit at 5 cm/s. It is also exactly
+    # where the tool already points at the home pose, so the approach is
+    # nearly a pure descent.
+    object_name: "workpiece"
+    object_centre: [0.60, 0.0, 0.025]
+    object_size: [0.05, 0.05, 0.05]
+    approach_height: 0.12
+    grasp_yaw: 0.0
+
+    # The planning group's tip link, and how precisely the tool has to arrive.
+    # A planner asked to hit a point exactly never finishes, so the position
+    # tolerance becomes a box of twice this side around the target.
+    tip_link: "tool0"
+    position_tolerance: 0.005
+    orientation_tolerance: 0.05
