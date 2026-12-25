@@ -20,6 +20,7 @@ setup(
     entry_points={
         "console_scripts": [
             "scene_builder = cell_task.scene_node:main",
+            "home = cell_task.home_node:main",
             # Added in milestone 4, once the task layer drives MoveIt.
             # "pick_place = cell_task.node:main",
         ],
