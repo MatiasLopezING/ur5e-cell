@@ -9,7 +9,7 @@ pytest.importorskip("cell_kinematics")
 from moveit_msgs.msg import MoveItErrorCodes  # noqa: E402
 from shape_msgs.msg import SolidPrimitive  # noqa: E402
 
-from cell_task.approach_node import _describe, build_pose_goal  # noqa: E402
+from cell_task.approach_node import build_pose_goal  # noqa: E402
 from cell_task.grasp import Grasp  # noqa: E402
 
 CUBE = Grasp(
@@ -83,9 +83,3 @@ def test_the_diffs_that_keep_the_scene_and_the_start_state_intact():
     assert goal.planning_options.planning_scene_diff.is_diff is True
     assert goal.planning_options.planning_scene_diff.robot_state.is_diff is True
     assert goal.planning_options.plan_only is False
-
-
-def test_error_codes_are_reported_by_name():
-    assert "GOAL_IN_COLLISION" in _describe(MoveItErrorCodes.GOAL_IN_COLLISION)
-    assert "NO_IK_SOLUTION" in _describe(MoveItErrorCodes.NO_IK_SOLUTION)
-    assert "UNKNOWN" in _describe(-99999999)

@@ -7,7 +7,7 @@ pytest.importorskip("cell_kinematics")
 from moveit_msgs.msg import MoveItErrorCodes  # noqa: E402
 
 from cell_task.descent import Descent  # noqa: E402
-from cell_task.descent_node import _describe, build_cartesian_request  # noqa: E402
+from cell_task.descent_node import build_cartesian_request  # noqa: E402
 from cell_task.grasp import Grasp  # noqa: E402
 
 GRASP = Grasp(
@@ -67,8 +67,3 @@ def test_collisions_are_avoided_and_the_speed_is_carried_through():
     assert r.avoid_collisions is True
     assert r.max_velocity_scaling_factor == pytest.approx(0.15)
     assert r.max_acceleration_scaling_factor == pytest.approx(0.15)
-
-
-def test_error_codes_are_reported_by_name():
-    assert "NO_IK_SOLUTION" in _describe(MoveItErrorCodes.NO_IK_SOLUTION)
-    assert "UNKNOWN" in _describe(-7777777)

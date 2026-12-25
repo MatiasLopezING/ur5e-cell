@@ -22,36 +22,22 @@ and the fraction it reports is how much of the line survived.
 
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 import rclpy
 from geometry_msgs.msg import Pose
 from rclpy.action import ActionClient
-from rclpy.node import Node
 
 from moveit_msgs.action import ExecuteTrajectory
 from moveit_msgs.msg import MoveItErrorCodes
 from moveit_msgs.srv import GetCartesianPath
 
-from cell_kinematics.msg import Manipulability
-
+from cell_task.cell_node import CellNode, describe, run_node
 from cell_task.descent import Descent, InvalidDescent
-from cell_task.grasp import Grasp, InvalidGrasp
+from cell_task.grasp import InvalidGrasp
 
 CARTESIAN_SERVICE = "/compute_cartesian_path"
 EXECUTE_ACTION = "/execute_trajectory"
-
-_ERROR_NAMES = {
-    getattr(MoveItErrorCodes, name): name
-    for name in dir(MoveItErrorCodes)
-    if name.isupper() and isinstance(getattr(MoveItErrorCodes, name), int)
-}
-
-
-def _describe(code: int) -> str:
-    return f"{_ERROR_NAMES.get(code, 'UNKNOWN')} ({code})"
-
 
 def build_cartesian_request(
     descent: Descent,
@@ -100,17 +86,11 @@ def build_cartesian_request(
     return request
 
 
-class DescentNode(Node):
+class DescentNode(CellNode):
     def __init__(self) -> None:
         super().__init__("descent_node")
-        prefix = self.declare_parameter("tf_prefix", "").value
-        self._group = self.declare_parameter("group_name", "ur_manipulator").value
-        self._link = prefix + self.declare_parameter("tip_link", "tool0").value
-        self._frame = self.declare_parameter("frame", "world").value
-        centre = tuple(self.declare_parameter("object_centre", [0.60, 0.0, 0.025]).value)
-        size = tuple(self.declare_parameter("object_size", [0.05, 0.05, 0.05]).value)
-        height = float(self.declare_parameter("approach_height", 0.12).value)
-        yaw = float(self.declare_parameter("grasp_yaw", 0.0).value)
+        self.grasp = self.declare_workpiece()
+        self.declare_scaling(0.15)
         self._clearance = float(self.declare_parameter("grasp_clearance", 0.01).value)
         self._max_step = float(self.declare_parameter("cartesian_max_step", 0.005).value)
         self._min_fraction = float(
@@ -118,25 +98,6 @@ class DescentNode(Node):
         )
         self._jump = float(
             self.declare_parameter("revolute_jump_threshold", 0.5).value
-        )
-        self._velocity = float(self.declare_parameter("velocity_scaling", 0.15).value)
-        self._acceleration = float(
-            self.declare_parameter("acceleration_scaling", 0.15).value
-        )
-        self._threshold = float(
-            self.declare_parameter("singularity_threshold", 0.02).value
-        )
-        self._measure_wait = float(
-            self.declare_parameter("manipulability_timeout", 5.0).value
-        )
-        self._wait = float(self.declare_parameter("server_timeout", 20.0).value)
-
-        self.grasp = Grasp(
-            object_centre=centre,
-            object_size=size,
-            approach_height=height,
-            yaw=yaw,
-            frame=self._frame,
         )
         gx, gy, gz = self.grasp.grasp_point
         self.descent = Descent(
@@ -146,48 +107,12 @@ class DescentNode(Node):
             min_fraction=self._min_fraction,
         )
 
-        self._measure: Optional[Manipulability] = None
-        self.create_subscription(
-            Manipulability, "/manipulability_node/manipulability", self._on_measure, 10
-        )
+        self.watch_manipulability()
         self._cartesian = self.create_client(GetCartesianPath, CARTESIAN_SERVICE)
         self._execute = ActionClient(self, ExecuteTrajectory, EXECUTE_ACTION)
 
-    def _on_measure(self, msg: Manipulability) -> None:
-        self._measure = msg
-
-    def _spin_for(self, seconds: float) -> None:
-        """Wall time, not the node clock: see the note in home_node."""
-        end = time.monotonic() + seconds
-        while rclpy.ok() and time.monotonic() < end:
-            rclpy.spin_once(self, timeout_sec=0.05)
-
-    def fit_to_descend(self) -> bool:
-        self._measure = None
-        self._spin_for(self._measure_wait)
-        if self._measure is None:
-            self.get_logger().warn(
-                "Nothing is publishing manipulability. Descending without the "
-                "check; start cell_bringup/manipulability.launch.py to have it."
-            )
-            return True
-        if self._measure.yoshikawa < self._threshold:
-            self.get_logger().error(
-                f"Refusing to descend: manipulability {self._measure.yoshikawa:.5f} "
-                f"against a floor of {self._threshold:.5f}, condition number "
-                f"{self._measure.condition_number:.1f}. A straight line from here "
-                "runs through the inverse Jacobian and would ask for very large "
-                "joint speeds."
-            )
-            return False
-        self.get_logger().info(
-            f"Manipulability {self._measure.yoshikawa:.5f}, condition number "
-            f"{self._measure.condition_number:.1f}. Fit to descend."
-        )
-        return True
-
     def solve(self) -> Optional[object]:
-        if not self._cartesian.wait_for_service(timeout_sec=self._wait):
+        if not self._cartesian.wait_for_service(timeout_sec=self.server_timeout):
             self.get_logger().error(f"{CARTESIAN_SERVICE} never answered.")
             return None
 
@@ -198,15 +123,15 @@ class DescentNode(Node):
         request = build_cartesian_request(
             self.descent,
             self.grasp.orientation,
-            self._frame,
-            self._group,
-            self._link,
-            self._velocity,
-            self._acceleration,
+            self.frame,
+            self.group_name,
+            self.tip_link,
+            self.velocity_scaling,
+            self.acceleration_scaling,
             self._jump,
         )
         future = self._cartesian.call_async(request)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=self._wait * 2)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=self.server_timeout * 2)
         response = future.result()
         if response is None:
             self.get_logger().error("No answer from the Cartesian path service.")
@@ -214,7 +139,7 @@ class DescentNode(Node):
 
         code = response.error_code.val
         if code != MoveItErrorCodes.SUCCESS:
-            self.get_logger().error(f"The path could not be computed: {_describe(code)}")
+            self.get_logger().error(f"The path could not be computed: {describe(code)}")
             return None
 
         fraction = response.fraction
@@ -232,26 +157,12 @@ class DescentNode(Node):
         return response.solution
 
     def execute(self, trajectory) -> bool:
-        if not self._execute.wait_for_server(timeout_sec=self._wait):
+        if not self._execute.wait_for_server(timeout_sec=self.server_timeout):
             self.get_logger().error(f"{EXECUTE_ACTION} never answered.")
             return False
         goal = ExecuteTrajectory.Goal()
         goal.trajectory = trajectory
-        send = self._execute.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, send)
-        handle = send.result()
-        if handle is None or not handle.accepted:
-            self.get_logger().error("move_group rejected the trajectory.")
-            return False
-        result = handle.get_result_async()
-        rclpy.spin_until_future_complete(self, result)
-        outcome = result.result()
-        if outcome is None:
-            self.get_logger().error("No result came back from the execution.")
-            return False
-        code = outcome.result.error_code.val
-        if code != MoveItErrorCodes.SUCCESS:
-            self.get_logger().error(f"The descent failed: {_describe(code)}")
+        if self.moveit_action(self._execute, goal, "descent") is None:
             return False
         x, y, z = self.descent.end
         self.get_logger().info(
@@ -261,7 +172,9 @@ class DescentNode(Node):
         return True
 
     def run(self) -> int:
-        if not self.fit_to_descend():
+        if not self.require_in_scene():
+            return 4
+        if not self.fit_to_move("descend"):
             return 3
         trajectory = self.solve()
         if trajectory is None:
@@ -270,19 +183,7 @@ class DescentNode(Node):
 
 
 def main(argv=None) -> int:
-    rclpy.init(args=argv)
-    try:
-        node = DescentNode()
-    except (InvalidGrasp, InvalidDescent) as error:
-        print(f"descent_node: the configured descent is unusable: {error}")
-        rclpy.shutdown()
-        return 2
-    try:
-        return node.run()
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    return run_node(DescentNode, (InvalidGrasp, InvalidDescent), argv)
 
 
 if __name__ == "__main__":

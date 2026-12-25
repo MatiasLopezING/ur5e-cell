@@ -7,7 +7,7 @@ pytest.importorskip("moveit_msgs")
 
 from moveit_msgs.msg import MoveItErrorCodes  # noqa: E402
 
-from cell_task.home_node import build_goal, _describe  # noqa: E402
+from cell_task.home_node import build_goal  # noqa: E402
 from cell_task.homing import JOINT_NAMES, HomePose  # noqa: E402
 
 HOME = (0.0, -1.2217, 1.4835, -1.6144, -1.5708, 0.0)
@@ -61,9 +61,3 @@ def test_scaling_and_planning_budget_are_carried_through():
     assert request.max_velocity_scaling_factor == pytest.approx(0.3)
     assert request.max_acceleration_scaling_factor == pytest.approx(0.3)
     assert request.num_planning_attempts >= 1
-
-
-def test_error_codes_are_reported_by_name():
-    assert "SUCCESS" in _describe(MoveItErrorCodes.SUCCESS)
-    assert "PLANNING_FAILED" in _describe(MoveItErrorCodes.PLANNING_FAILED)
-    assert "UNKNOWN" in _describe(-12345)

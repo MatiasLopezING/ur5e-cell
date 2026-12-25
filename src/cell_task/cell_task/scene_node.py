@@ -1,11 +1,24 @@
-"""Publishes the cell's obstacles to the MoveIt planning scene.
+"""Publishes the cell's world to the MoveIt planning scene.
 
-One shot: it applies the scene, says whether it worked, and exits. The
-obstacles stay in `move_group` afterwards, so there is nothing to keep
-running.
+One shot: it applies the scene, says whether it worked, and exits. The objects
+stay in `move_group` afterwards, so there is nothing to keep running.
 
     ros2 run cell_task scene_builder
+    ros2 run cell_task scene_builder --ros-args -p with_obstacle:=true
     ros2 run cell_task scene_builder --ros-args -p remove:=true
+
+This node is the planning scene's only writer, and that is the point of it.
+The scene lives in `move_group` as global state, so whoever writes last wins.
+Until the project audit it had two writers, this one and the approach node, and
+the result was that a descent run on its own planned a Cartesian path with
+collision avoidance switched on against a scene that did not contain the
+workpiece. The motion nodes now ask instead of writing, through
+`world_object_names` below.
+
+The workpiece is always applied. The obstacle is not, because it exists only
+here: nothing spawns a wall in Gazebo, so planning around it is a
+demonstration rather than a simulation. `with_obstacle:=true` brings it back
+for that demonstration.
 
 Why a service and not the `/collision_object` topic. Publishing to that topic
 is fire and forget: if `move_group` has not finished subscribing, the message
@@ -20,14 +33,15 @@ import sys
 
 import rclpy
 from geometry_msgs.msg import Pose
-from moveit_msgs.msg import CollisionObject, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene
+from moveit_msgs.msg import CollisionObject, PlanningScene, PlanningSceneComponents
+from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene
 from rclpy.node import Node
 from shape_msgs.msg import SolidPrimitive
 
-from cell_task.scene import DEFAULT_OBSTACLE, Box
+from cell_task.scene import DEFAULT_OBSTACLE, Box, Scene
 
 SERVICE = "/apply_planning_scene"
+QUERY = "/get_planning_scene"
 
 
 def to_collision_object(box: Box, remove: bool = False) -> CollisionObject:
@@ -62,32 +76,94 @@ def to_collision_object(box: Box, remove: bool = False) -> CollisionObject:
     return obj
 
 
+def missing_objects(required, present) -> tuple[str, ...]:
+    """Which of the required collision objects the scene does not hold.
+
+    Pure, so the interesting part is testable without a planning scene.
+    """
+    held = set(present)
+    return tuple(name for name in required if name not in held)
+
+
+def world_object_names(node: Node, timeout: float = 10.0):
+    """Ask `move_group` which collision objects its world holds.
+
+    Returns the names, or None when the service cannot be reached at all.
+    Only the names are requested: the geometry is a far larger message and
+    nothing here needs it.
+    """
+    client = node.create_client(GetPlanningScene, QUERY)
+    try:
+        if not client.wait_for_service(timeout_sec=timeout):
+            node.get_logger().error(
+                f"{QUERY} did not appear in {timeout:.0f} s. "
+                "Is move_group running?"
+            )
+            return None
+
+        request = GetPlanningScene.Request()
+        request.components.components = PlanningSceneComponents.WORLD_OBJECT_NAMES
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=timeout)
+
+        response = future.result()
+        if response is None:
+            node.get_logger().error(f"{QUERY} never answered")
+            return None
+        return frozenset(o.id for o in response.scene.world.collision_objects)
+    finally:
+        node.destroy_client(client)
+
+
 class SceneBuilder(Node):
     def __init__(self) -> None:
         super().__init__("scene_builder")
 
-        self.declare_parameter("box_name", DEFAULT_OBSTACLE.name)
-        self.declare_parameter("box_size", list(DEFAULT_OBSTACLE.size))
-        self.declare_parameter("box_centre", list(DEFAULT_OBSTACLE.centre))
+        self.declare_parameter("object_name", "workpiece")
+        self.declare_parameter("object_size", [0.05, 0.05, 0.05])
+        self.declare_parameter("object_centre", [0.60, 0.0, 0.025])
+
+        self.declare_parameter("obstacle_name", DEFAULT_OBSTACLE.name)
+        self.declare_parameter("obstacle_size", list(DEFAULT_OBSTACLE.size))
+        self.declare_parameter("obstacle_centre", list(DEFAULT_OBSTACLE.centre))
+
         self.declare_parameter("frame", DEFAULT_OBSTACLE.frame)
+        self.declare_parameter("with_obstacle", False)
         self.declare_parameter("remove", False)
 
         self._client = self.create_client(ApplyPlanningScene, SERVICE)
 
-    def box_from_parameters(self) -> Box:
+    def scene_from_parameters(self) -> Scene:
+        """The cell's world, as the planner should see it.
+
+        Box and Scene validate themselves, so a bad parameter or a repeated
+        name fails here with a readable message rather than inside MoveIt with
+        an unreadable one.
+        """
         def value(name):
             return self.get_parameter(name).value
 
-        # Box validates itself, so a bad parameter fails here with a readable
-        # message rather than inside MoveIt with an unreadable one.
-        return Box(
-            name=value("box_name"),
-            size=tuple(float(v) for v in value("box_size")),
-            centre=tuple(float(v) for v in value("box_centre")),
-            frame=value("frame"),
-        )
+        frame = value("frame")
+        boxes = [
+            Box(
+                name=value("object_name"),
+                size=tuple(float(v) for v in value("object_size")),
+                centre=tuple(float(v) for v in value("object_centre")),
+                frame=frame,
+            )
+        ]
+        if value("with_obstacle"):
+            boxes.append(
+                Box(
+                    name=value("obstacle_name"),
+                    size=tuple(float(v) for v in value("obstacle_size")),
+                    centre=tuple(float(v) for v in value("obstacle_centre")),
+                    frame=frame,
+                )
+            )
+        return Scene(boxes=tuple(boxes))
 
-    def apply(self, box: Box, remove: bool, timeout: float = 10.0) -> bool:
+    def apply(self, scene_to_apply: Scene, remove: bool, timeout: float = 10.0) -> bool:
         if not self._client.wait_for_service(timeout_sec=timeout):
             self.get_logger().error(
                 f"{SERVICE} did not appear in {timeout:.0f} s. "
@@ -99,7 +175,9 @@ class SceneBuilder(Node):
         # Without this the message is read as the whole scene, and everything
         # not mentioned in it — the robot's state included — is wiped.
         scene.is_diff = True
-        scene.world.collision_objects = [to_collision_object(box, remove)]
+        scene.world.collision_objects = [
+            to_collision_object(box, remove) for box in scene_to_apply.boxes
+        ]
 
         future = self._client.call_async(ApplyPlanningScene.Request(scene=scene))
         rclpy.spin_until_future_complete(self, future, timeout_sec=timeout)
@@ -112,9 +190,10 @@ class SceneBuilder(Node):
             return False
 
         verb = "removed" if remove else "added"
-        self.get_logger().info(
-            f"{verb} '{box.name}' {box.size} m at {box.centre} in '{box.frame}'"
-        )
+        for box in scene_to_apply.boxes:
+            self.get_logger().info(
+                f"{verb} '{box.name}' {box.size} m at {box.centre} in '{box.frame}'"
+            )
         return True
 
 
@@ -123,7 +202,7 @@ def main(argv=None) -> int:
     node = SceneBuilder()
     try:
         remove = node.get_parameter("remove").value
-        ok = node.apply(node.box_from_parameters(), remove=remove)
+        ok = node.apply(node.scene_from_parameters(), remove=remove)
     except ValueError as bad_parameter:
         node.get_logger().error(str(bad_parameter))
         ok = False

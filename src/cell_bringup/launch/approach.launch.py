@@ -1,15 +1,19 @@
-"""Place the workpiece and bring the tool to a stop above it.
+"""Bring the tool to a stop above the workpiece.
 
-Run it once the bring-up is up and the arm has homed:
+Run it once the bring-up is up and the arm has homed. The scene builder comes
+first, because this node no longer puts the workpiece in the planning scene
+itself. It checks that the workpiece is there and refuses if it is not.
 
     ros2 launch cell_bringup moveit.launch.py
+    ros2 run cell_task scene_builder                      # owns the scene
     ros2 launch cell_bringup manipulability.launch.py     # so the pose is checked
     ros2 launch cell_bringup home.launch.py
     ros2 launch cell_bringup approach.launch.py
 
 The node exits when it is done: 0 if the tool is above the workpiece in a
-configuration fit to descend from, 1 if placing or planning failed, 2 if the
-configured grasp is unusable, 3 if the arm arrived in a poor configuration.
+configuration fit to descend from, 1 if the planning scene lacks the workpiece
+or the move failed, 2 if the configured grasp is unusable, 3 if the arm
+arrived in a poor configuration.
 """
 
 from launch import LaunchDescription

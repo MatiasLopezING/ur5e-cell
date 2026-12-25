@@ -3,15 +3,21 @@
 Run it after the approach has left the tool above the part:
 
     ros2 launch cell_bringup moveit.launch.py
-    ros2 launch cell_bringup workpiece.launch.py
+    ros2 launch cell_bringup workpiece.launch.py          # the cube, in Gazebo
+    ros2 run cell_task scene_builder                      # the cube, to the planner
     ros2 launch cell_bringup manipulability.launch.py
     ros2 launch cell_bringup home.launch.py
     ros2 launch cell_bringup approach.launch.py
     ros2 launch cell_bringup descent.launch.py
 
+Those two lines are not a duplication. One spawns a physical body in the
+simulator and the other tells the planner a volume exists; a cell that runs
+only the first descends with collision avoidance switched on against a world
+the planner believes is empty.
+
 Exit codes: 0 down, 1 the path could not be computed or executed, 2 the
 configured descent is unusable, 3 the arm is in too poor a configuration to
-start a straight line from.
+start a straight line from, 4 the planning scene does not hold the workpiece.
 
 The speed defaults lower than the other moves. A Cartesian path is resolved
 through the inverse Jacobian, so the joint speeds it asks for are not bounded
