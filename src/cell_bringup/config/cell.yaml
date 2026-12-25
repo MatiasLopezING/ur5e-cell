@@ -21,6 +21,7 @@
     # the home pose's value, which leaves room to work while still catching the
     # wrist and elbow alignments well before joint speeds run away.
     singularity_threshold: 0.02
+    goal_tolerance: 0.001
 
     # Matches the URDF's tf_prefix. Empty for a single-arm cell.
     tf_prefix: ""
