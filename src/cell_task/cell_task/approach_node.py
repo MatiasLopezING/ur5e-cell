@@ -19,6 +19,7 @@ configuration is the difference between a motion and a fault.
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 import rclpy
@@ -178,8 +179,17 @@ class ApproachNode(Node):
         self._measure = msg
 
     def _spin_for(self, seconds: float) -> None:
-        end = self.get_clock().now().nanoseconds + int(seconds * 1e9)
-        while rclpy.ok() and self.get_clock().now().nanoseconds < end:
+        """Spin for `seconds` of wall time, waiting for messages to arrive.
+
+        Deliberately not the node clock. Under use_sim_time that clock reads
+        zero until the first /clock message lands, so a deadline computed from
+        it sits two seconds past the epoch; the moment /clock arrives the time
+        jumps to the simulation's own, which is already far beyond it, and the
+        wait ends without having waited at all. Waiting for a subscription to
+        deliver is a real-time concern, so it is measured in real time.
+        """
+        end = time.monotonic() + seconds
+        while rclpy.ok() and time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.05)
 
     def place_workpiece(self) -> bool:
