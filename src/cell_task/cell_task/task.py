@@ -18,10 +18,27 @@ from enum import Enum, auto
 
 
 class Step(Enum):
-    """Where the task is. FAILED and DONE are terminal."""
+    """Where the task is. FAILED and DONE are terminal.
+
+    Two of these deserve a note.
+
+    HOME comes first because every later step is planned, and planning from a
+    configuration where the Jacobian has lost rank produces a path that either
+    cannot be executed or asks for joint speeds no joint has. The cell measured
+    its own boot configuration at a Yoshikawa index of zero, so starting
+    anywhere else is not a precaution, it is a precondition. ADR-005 chose the
+    pose; ADR-009 explains why the cell refuses rather than damping.
+
+    LOCATE does not mean perception yet. With no camera the object's pose is
+    configuration, so locating it means establishing that the planner's world
+    holds it: a step that fails loudly if nothing put it there. Milestone 6
+    replaces the configured pose with a measured one and the step keeps its
+    meaning, which is why it is a step rather than an assumption.
+    """
 
     IDLE = auto()
-    LOCATE = auto()        # ask perception where the object is
+    HOME = auto()          # reach a configuration worth planning from
+    LOCATE = auto()        # establish where the object is
     APPROACH = auto()      # move above the object, gripper open
     DESCEND = auto()       # straight down to the grasp pose
     GRASP = auto()         # close the gripper
@@ -35,7 +52,8 @@ class Step(Enum):
 
 #: What runs after what, when a step reports success.
 _NEXT: dict[Step, Step] = {
-    Step.IDLE: Step.LOCATE,
+    Step.IDLE: Step.HOME,
+    Step.HOME: Step.LOCATE,
     Step.LOCATE: Step.APPROACH,
     Step.APPROACH: Step.DESCEND,
     Step.DESCEND: Step.GRASP,

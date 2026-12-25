@@ -40,7 +40,20 @@
     # The planning group's tip link, and how precisely the tool has to arrive.
     # A planner asked to hit a point exactly never finishes, so the position
     # tolerance becomes a box of twice this side around the target.
-    tip_link: "tool0"
+    # The frame motions are planned to, and the group that owns it.
+    #
+    # Both of these were left at the stock arm's values after the gripper
+    # landed, and the cost showed up as a Cartesian path that solved only
+    # 77.3 % of its line. Aiming at tool0 while a gripper hangs off it means
+    # the target depth is measured to the flange, so bringing the flange to
+    # 0.060 m puts the finger tips at -0.030 m, twenty millimetres under the
+    # ground plane. Collision avoidance truncated the descent exactly there.
+    #
+    # grasp_link sits 60 mm beyond the flange, between the jaws, which is the
+    # point a grasp is actually about. With the tip there the same descent
+    # leaves the tips at 0.030 m and the jaws around the cube's top 20 mm.
+    group_name: "cell_manipulator"
+    tip_link: "grasp_link"
     position_tolerance: 0.005
     orientation_tolerance: 0.05
 
@@ -57,3 +70,20 @@
     # radians on any joint between consecutive waypoints, the service truncates
     # the path and reports how much of it survived.
     revolute_jump_threshold: 0.5
+
+    # The obstacle milestone 3 plans around. It is off by default because it
+    # exists only in the planning scene: nothing spawns a wall in Gazebo, so
+    # planning around it demonstrates the planner rather than simulating a
+    # cell. Turn it on for that demonstration with
+    # `scene_builder --ros-args -p with_obstacle:=true`.
+    with_obstacle: false
+    obstacle_name: "wall"
+    obstacle_size: [0.08, 0.60, 0.40]
+    obstacle_centre: [0.45, 0.00, 0.20]
+
+    # The grasp. The half-opening commanded is tighter than half the cube, so
+    # the cube is what stops the fingers. That matters for how the result is
+    # read: a gripper that reaches its commanded position has closed on
+    # nothing, and a stall is the evidence that something is held.
+    grip_position: 0.023
+    grip_effort: 50.0

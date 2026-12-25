@@ -64,3 +64,37 @@ def test_reset_starts_over() -> None:
     task.advance(Outcome(ok=False, reason="boom"))
     task.reset()
     assert task.step is Step.IDLE and task.failure == ""
+
+
+# HOME is first because everything after it is planned, and planning from a
+# rank-deficient configuration produces paths that cannot be executed. The
+# cell's own boot pose measured zero, so this ordering is a precondition
+# rather than a nicety.
+def test_homing_happens_before_anything_is_planned() -> None:
+    seen = run_to_completion(PickPlaceTask())
+    assert Step.HOME in seen
+    assert seen.index(Step.HOME) < seen.index(Step.LOCATE)
+    assert seen.index(Step.HOME) < seen.index(Step.APPROACH)
+
+
+def test_the_first_move_out_of_idle_is_homing() -> None:
+    task = PickPlaceTask()
+    assert task.step is Step.IDLE
+    assert task.advance(OK) is Step.HOME
+
+
+def test_the_arm_is_not_holding_anything_while_homing_or_locating() -> None:
+    task = PickPlaceTask()
+    for expected in (Step.HOME, Step.LOCATE, Step.APPROACH, Step.DESCEND):
+        task.advance(OK)
+        assert task.step is expected
+        assert not task.holding_object
+
+
+def test_a_failure_while_homing_never_reaches_the_workpiece() -> None:
+    task = PickPlaceTask()
+    task.advance(OK)
+    assert task.step is Step.HOME
+    assert task.advance(Outcome(ok=False, reason="boot pose is singular")) is Step.FAILED
+    assert "singular" in task.failure
+    assert not task.holding_object

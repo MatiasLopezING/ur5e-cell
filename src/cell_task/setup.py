@@ -23,8 +23,7 @@ setup(
             "home = cell_task.home_node:main",
             "approach = cell_task.approach_node:main",
             "descend = cell_task.descent_node:main",
-            # Added in milestone 4, once the task layer drives MoveIt.
-            # "pick_place = cell_task.node:main",
+            "pick_place = cell_task.task_node:main",
         ],
     },
 )

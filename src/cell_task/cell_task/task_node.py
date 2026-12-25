@@ -1,0 +1,257 @@
+"""Drive the pick-and-place sequence end to end.
+
+`task.py` decides what runs after what and what a failure means. It has no
+ROS in it and never will. This file is the other half: it executes one step
+when asked and reports an Outcome, and it is deliberately thin, because
+everything it needs already exists.
+
+Homing, the approach and the descent are not reimplemented here. Their goal
+messages come from the same `build_goal`, `build_pose_goal` and
+`build_cartesian_request` the single-step nodes use, and they are sent through
+the same `moveit_action` on the shared base. Running one step on its own and
+running it inside the sequence therefore exercise the same code.
+
+    ros2 launch cell_bringup task.launch.py
+    ros2 launch cell_bringup task.launch.py stop_after:=DESCEND
+
+The sequence runs to `stop_after` and reports success there, because the steps
+past the grasp are milestone 4's remaining work. Asking for one of those is
+not an error: the node says plainly which step it could not perform and stops.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from control_msgs.action import GripperCommand
+from rclpy.action import ActionClient
+
+import rclpy
+from moveit_msgs.action import ExecuteTrajectory, MoveGroup
+from moveit_msgs.srv import GetCartesianPath
+
+from cell_task.approach_node import build_pose_goal
+from cell_task.cell_node import CellNode, run_node
+from cell_task.descent import Descent, InvalidDescent
+from cell_task.descent_node import CARTESIAN_SERVICE, EXECUTE_ACTION, build_cartesian_request
+from cell_task.grasp import InvalidGrasp
+from cell_task.home_node import build_goal
+from cell_task.homing import HomePose, InvalidHomePose
+from cell_task.task import Outcome, PickPlaceTask, Step
+
+GRIPPER_ACTION = "/gripper_controller/gripper_cmd"
+
+#: The steps this cell can actually perform today. Anything past these belongs
+#: to the rest of milestone 4 and is refused by name rather than faked.
+IMPLEMENTED = (Step.HOME, Step.LOCATE, Step.APPROACH, Step.DESCEND, Step.GRASP)
+
+
+class TaskNode(CellNode):
+    def __init__(self) -> None:
+        super().__init__("task_node")
+
+        self.grasp = self.declare_workpiece()
+        self.declare_scaling(0.3)
+        self.watch_manipulability()
+
+        self._planning_time = float(self.declare_parameter("planning_time", 10.0).value)
+        self._tolerance = float(self.declare_parameter("goal_tolerance", 0.001).value)
+        self._pos_tol = float(self.declare_parameter("position_tolerance", 0.005).value)
+        self._rot_tol = float(
+            self.declare_parameter("orientation_tolerance", 0.05).value
+        )
+        self._clearance = float(self.declare_parameter("grasp_clearance", 0.01).value)
+        self._max_step = float(self.declare_parameter("cartesian_max_step", 0.005).value)
+        self._min_fraction = float(
+            self.declare_parameter("cartesian_min_fraction", 0.99).value
+        )
+        self._jump = float(self.declare_parameter("revolute_jump_threshold", 0.5).value)
+        self._grip = float(self.declare_parameter("grip_position", 0.023).value)
+        self._grip_effort = float(self.declare_parameter("grip_effort", 50.0).value)
+        self._stop_after = str(self.declare_parameter("stop_after", "GRASP").value).upper()
+
+        self.home = HomePose.from_sequence(
+            self.declare_parameter(
+                "home_pose", [0.0, -1.2217, 1.4835, -1.6144, -1.5708, 0.0]
+            ).value
+        )
+
+        gx, gy, gz = self.grasp.grasp_point
+        self.descent = Descent(
+            start=self.grasp.approach_point,
+            end=(gx, gy, gz + self._clearance),
+            max_step=self._max_step,
+            min_fraction=self._min_fraction,
+        )
+
+        self._move = ActionClient(self, MoveGroup, "move_action")
+        self._execute = ActionClient(self, ExecuteTrajectory, EXECUTE_ACTION)
+        self._gripper = ActionClient(self, GripperCommand, GRIPPER_ACTION)
+        self._cartesian = self.create_client(GetCartesianPath, CARTESIAN_SERVICE)
+
+    # ---------------------------------------------------------------- steps
+
+    def _home(self) -> Outcome:
+        if not self._move.wait_for_server(timeout_sec=self.server_timeout):
+            return Outcome(False, "move_group never answered on 'move_action'")
+        goal = build_goal(
+            self.home, self.group_name, self.tf_prefix, self._tolerance,
+            self._planning_time, self.velocity_scaling, self.acceleration_scaling,
+        )
+        if self.moveit_action(self._move, goal, "move home") is None:
+            return Outcome(False, "the move home did not complete")
+        return Outcome(True)
+
+    def _locate(self) -> Outcome:
+        """With no camera, locating the part means the planner holding it.
+
+        Milestone 6 replaces this with a measurement. Until then the pose is
+        configuration, and the honest check is that something put it in the
+        planner's world, because a plan made against an empty world avoids
+        nothing.
+        """
+        if not self.require_in_scene(self.object_name):
+            return Outcome(False, f"the planning scene does not hold {self.object_name!r}")
+        return Outcome(True)
+
+    def _approach(self) -> Outcome:
+        goal = build_pose_goal(
+            self.grasp, self.group_name, self.tip_link, self._pos_tol, self._rot_tol,
+            self._planning_time, self.velocity_scaling, self.acceleration_scaling,
+        )
+        if self.moveit_action(self._move, goal, "approach") is None:
+            return Outcome(False, "the approach did not complete")
+        if not self.fit_to_move("descend from the pose it arrived in"):
+            return Outcome(False, "arrived in a configuration too poor to descend from")
+        return Outcome(True)
+
+    def _descend(self) -> Outcome:
+        if not self._cartesian.wait_for_service(timeout_sec=self.server_timeout):
+            return Outcome(False, f"{CARTESIAN_SERVICE} never answered")
+
+        request = build_cartesian_request(
+            self.descent, self.grasp.orientation, self.frame, self.group_name,
+            self.tip_link, self.velocity_scaling, self.acceleration_scaling, self._jump,
+        )
+        future = self._cartesian.call_async(request)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=self.server_timeout * 2)
+        response = future.result()
+        if response is None:
+            return Outcome(False, "the Cartesian path service never answered")
+
+        fraction = response.fraction
+        if not self.descent.accepts(fraction):
+            short = self.descent.shortfall(fraction) * 100
+            return Outcome(
+                False,
+                f"only {fraction * 100:.1f} % of the line solved, stopping "
+                f"{short:.1f} cm short of the workpiece",
+            )
+
+        self.get_logger().info(f"Solved {fraction * 100:.1f} % of the line.")
+        goal = ExecuteTrajectory.Goal()
+        goal.trajectory = response.solution
+        if self.moveit_action(self._execute, goal, "descent") is None:
+            return Outcome(False, "the descent did not execute")
+        return Outcome(True)
+
+    def _grasp(self) -> Outcome:
+        """Close on the part, and read the result as evidence rather than status.
+
+        A gripper that reaches the position it was commanded has closed on
+        nothing: the command is deliberately tighter than the part, so meeting
+        the part is what stops it. `stalled` means exerting full effort and
+        not moving, which is what holding something looks like. So a grasp
+        that reports `reached_goal` and no stall has failed even though the
+        action succeeded.
+        """
+        if not self._gripper.wait_for_server(timeout_sec=self.server_timeout):
+            return Outcome(False, f"{GRIPPER_ACTION} never answered")
+
+        goal = GripperCommand.Goal()
+        goal.command.position = self._grip
+        goal.command.max_effort = self._grip_effort
+        result = self.send_goal(self._gripper, goal, "grasp")
+        if result is None:
+            return Outcome(False, "the gripper never reported back")
+
+        self.get_logger().info(
+            f"Gripper at {result.position:.4f} m per finger "
+            f"({result.position * 2000:.1f} mm aperture), {result.effort:.1f} N, "
+            f"stalled={result.stalled}, reached_goal={result.reached_goal}"
+        )
+        if result.stalled:
+            return Outcome(True)
+        if result.reached_goal:
+            return Outcome(
+                False,
+                f"the fingers closed to {self._grip:.4f} m without meeting anything, "
+                "so there was nothing between them",
+            )
+        return Outcome(False, "the gripper neither stalled nor reached its goal")
+
+    # ------------------------------------------------------------ the driver
+
+    def _handler(self, step: Step):
+        return {
+            Step.HOME: self._home,
+            Step.LOCATE: self._locate,
+            Step.APPROACH: self._approach,
+            Step.DESCEND: self._descend,
+            Step.GRASP: self._grasp,
+        }.get(step)
+
+    def run(self) -> int:
+        task = PickPlaceTask()
+        stop_after: Optional[Step] = next(
+            (s for s in Step if s.name == self._stop_after), None
+        )
+        if stop_after is None:
+            self.get_logger().error(
+                f"stop_after={self._stop_after!r} is not a step. One of: "
+                + ", ".join(s.name for s in IMPLEMENTED)
+            )
+            return 2
+
+        task.advance(Outcome(True))          # IDLE is not a step, it is a start
+
+        while not task.finished:
+            step = task.step
+            handler = self._handler(step)
+            if handler is None:
+                self.get_logger().warn(
+                    f"{step.name} is not implemented yet. The cell can perform "
+                    + ", ".join(s.name for s in IMPLEMENTED)
+                    + ". Stopping here, which is milestone 4's remaining work."
+                )
+                return 0
+
+            self.get_logger().info(f"--- {step.name}")
+            outcome = handler()
+            if not outcome.ok:
+                task.advance(outcome)
+                self.get_logger().error(f"{step.name} failed: {task.failure}")
+                if task.holding_object:
+                    self.get_logger().error(
+                        "The gripper may be holding the workpiece. Open it before "
+                        "moving the arm."
+                    )
+                return 1
+
+            if step is stop_after:
+                self.get_logger().info(
+                    f"Reached {step.name} as asked. Sequence stopped there."
+                )
+                return 0
+            task.advance(outcome)
+
+        self.get_logger().info("Done.")
+        return 0
+
+
+def main(argv=None) -> int:
+    return run_node(TaskNode, (InvalidGrasp, InvalidDescent, InvalidHomePose), argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
