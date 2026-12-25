@@ -43,3 +43,17 @@
     tip_link: "tool0"
     position_tolerance: 0.005
     orientation_tolerance: 0.05
+
+    # The descent. The tool stops a centimetre above the top face rather than
+    # on it: touching is colliding, and collision avoidance refuses the last
+    # step. It is also roughly where the flange sits when a gripper's fingers
+    # straddle the part.
+    grasp_clearance: 0.01
+    cartesian_max_step: 0.005
+    cartesian_min_fraction: 0.99
+
+    # Near a singularity two neighbouring points on a straight line can sit far
+    # apart in joint space, and executing that is a lurch. Above this many
+    # radians on any joint between consecutive waypoints, the service truncates
+    # the path and reports how much of it survived.
+    revolute_jump_threshold: 0.5

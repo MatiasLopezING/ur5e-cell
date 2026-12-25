@@ -1,0 +1,65 @@
+"""Lower the tool onto the workpiece in a straight line.
+
+Run it after the approach has left the tool above the part:
+
+    ros2 launch cell_bringup moveit.launch.py
+    ros2 launch cell_bringup workpiece.launch.py
+    ros2 launch cell_bringup manipulability.launch.py
+    ros2 launch cell_bringup home.launch.py
+    ros2 launch cell_bringup approach.launch.py
+    ros2 launch cell_bringup descent.launch.py
+
+Exit codes: 0 down, 1 the path could not be computed or executed, 2 the
+configured descent is unusable, 3 the arm is in too poor a configuration to
+start a straight line from.
+
+The speed defaults lower than the other moves. A Cartesian path is resolved
+through the inverse Jacobian, so the joint speeds it asks for are not bounded
+by the tool speed alone; going slowly costs nothing here and leaves room.
+"""
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+
+def generate_launch_description() -> LaunchDescription:
+    config_file = PathJoinSubstitution(
+        [FindPackageShare("cell_bringup"), "config", "cell.yaml"]
+    )
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument("use_sim_time", default_value="true"),
+            DeclareLaunchArgument(
+                "velocity_scaling",
+                default_value="0.15",
+                description="Fraction of each joint's maximum speed, in (0, 1].",
+            ),
+            DeclareLaunchArgument(
+                "grasp_clearance",
+                default_value="0.01",
+                description=(
+                    "How far above the top face the tool stops. Touching is "
+                    "colliding, so a descent to zero is refused by collision "
+                    "avoidance."
+                ),
+            ),
+            Node(
+                package="cell_task",
+                executable="descend",
+                name="descent_node",
+                output="screen",
+                parameters=[
+                    config_file,
+                    {
+                        "use_sim_time": LaunchConfiguration("use_sim_time"),
+                        "velocity_scaling": LaunchConfiguration("velocity_scaling"),
+                        "grasp_clearance": LaunchConfiguration("grasp_clearance"),
+                    },
+                ],
+            ),
+        ]
+    )
