@@ -310,7 +310,10 @@ class CellNode(Node):
         if not apply_scene(self, scene, self.server_timeout):
             self.get_logger().error(f"Could not detach {name!r}")
             return False
-        self.get_logger().info(f"{name!r} is back in the world.")
+        self.get_logger().info(
+            f"{name!r} is not attached to the arm any more. The planner has "
+            "it back in the world, in mid-air where the robot was holding it."
+        )
         return True
 
     def require_in_scene(self, *names: str) -> bool:

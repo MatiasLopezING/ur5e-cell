@@ -142,7 +142,8 @@ class ResetNode(CellNode):
 
         x, y, z = self.object_centre
         self.get_logger().info(
-            f"{self.object_name!r} is back at ({x:.3f}, {y:.3f}, {z:.3f}) in Gazebo."
+            f"Gazebo has {self.object_name!r} back on the table at "
+            f"({x:.3f}, {y:.3f}, {z:.3f})."
         )
         return True
 
@@ -168,7 +169,8 @@ class ResetNode(CellNode):
             return False
 
         self.get_logger().info(
-            f"{box.name!r} is in the planning scene again at {box.centre}."
+            "The planner has been told the same, so the two worlds agree again "
+            "about where the workpiece is."
         )
         return True
 
