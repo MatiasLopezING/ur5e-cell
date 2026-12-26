@@ -88,6 +88,11 @@
     grip_position: 0.023
     grip_effort: 50.0
 
+    # What the reset opens the jaws to, in metres per finger. The gripper's
+    # own stroke, so the fingers end where they boot and the next descent
+    # starts from the same geometry the first one did.
+    grip_open: 0.040
+
     # The lift. Ten centimetres is enough to clear the table and short enough
     # that a part which is slipping is still over the place it came from.
     lift_height: 0.10

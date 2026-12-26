@@ -58,7 +58,7 @@ against the planner, the cube rises 99.997 mm of the 100 mm asked for and keeps 
 to within four micrometres. What is missing is the rest of the cycle: transferring, releasing and
 retreating.
 
-**160 tests green** across five packages. The
+**170 tests green** across five packages. The
 [wiki](https://github.com/MatiasLopezING/ur5e-cell/wiki) holds the reasoning: the architecture, nine
 decision records, the course theory this is built on, two audits and the worklog. This file holds
 what you need to run it.
@@ -215,9 +215,25 @@ ros2 launch cell_bringup task.launch.py
 ```
 
 That homes, locates, approaches, descends, grasps and lifts, and stops at the first step the cell
-cannot perform yet. `stop_after:=DESCEND` stops it earlier. Each step is also a launch file of its own —
-`home.launch.py`, `approach.launch.py`, `descent.launch.py` — running the same code through the
-same base class, which is why a step behaves identically alone or in the sequence.
+cannot perform yet. `stop_after:=DESCEND` stops it earlier, and is how any single step is reached.
+
+Three of the steps also have a launch file of their own — `home.launch.py`, `approach.launch.py`,
+`descent.launch.py` — from when they were built one at a time. They run the same code through the
+same base class, which is why a step behaves identically alone or inside the sequence. `LOCATE`,
+`GRASP` and `LIFT` have none, and should not: they are steps inside the task node rather than nodes
+of their own, and `stop_after` already reaches them without a second copy of the sequence.
+
+**Run it again:**
+
+```bash
+ros2 launch cell_bringup reset.launch.py
+```
+
+Grasping attaches the workpiece to the robot, and attaching removes it from the planner's world —
+MoveIt working as designed. A second run of the sequence therefore finds an empty world and refuses
+at `LOCATE`. The reset hands the workpiece back, opens the jaws, lets the body settle and puts it
+back where `cell.yaml` says it starts, in Gazebo and in the planning scene both. Before it existed,
+repeating a measurement meant restarting five processes, which in practice meant not repeating it.
 
 Each refuses rather than guessing. The sequence will not plan if the planner does not know about the
 workpiece; it will not descend from a poorly conditioned configuration, and it will not execute a
@@ -261,6 +277,7 @@ src/cell_task/             the task layer
   cell_task/task.py        the pick-and-place sequence, pure Python, no ROS
   cell_task/grasp.py       where to stop above a part, pure Python
   cell_task/straight_line.py  one straight line, travelled down or up, pure Python
+  cell_task/gazebo.py      putting a body back, as Gazebo's own client wants it
   cell_task/cell_node.py   what the motion nodes share, in one place
   cell_task/*_node.py      the thin layers that talk to MoveIt
 src/cell_kinematics/       C++: forward kinematics, the Jacobian, manipulability

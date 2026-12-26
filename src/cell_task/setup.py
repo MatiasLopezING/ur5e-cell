@@ -24,6 +24,7 @@ setup(
             "approach = cell_task.approach_node:main",
             "descend = cell_task.descent_node:main",
             "pick_place = cell_task.task_node:main",
+            "reset = cell_task.reset_node:main",
         ],
     },
 )
