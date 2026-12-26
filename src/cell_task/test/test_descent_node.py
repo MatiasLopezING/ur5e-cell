@@ -6,7 +6,7 @@ pytest.importorskip("cell_kinematics")
 
 from moveit_msgs.msg import MoveItErrorCodes  # noqa: E402
 
-from cell_task.descent import Descent  # noqa: E402
+from cell_task.straight_line import StraightLine  # noqa: E402
 from cell_task.descent_node import build_cartesian_request  # noqa: E402
 from cell_task.grasp import Grasp  # noqa: E402
 
@@ -15,7 +15,7 @@ GRASP = Grasp(
     object_size=(0.05, 0.05, 0.05),
     approach_height=0.12,
 )
-DESCENT = Descent(start=GRASP.approach_point, end=(0.60, 0.0, 0.06))
+DESCENT = StraightLine(start=GRASP.approach_point, end=(0.60, 0.0, 0.06))
 
 
 def _request(jump=0.5):

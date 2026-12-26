@@ -36,8 +36,15 @@ def test_the_unimplemented_steps_are_the_rest_of_milestone_four():
         s for s in Step
         if s not in IMPLEMENTED and s not in (Step.IDLE, Step.DONE, Step.FAILED)
     ]
-    assert missing == [Step.LIFT, Step.TRANSFER, Step.RELEASE, Step.RETREAT]
+    assert missing == [Step.TRANSFER, Step.RELEASE, Step.RETREAT]
 
 
-def test_grasping_is_the_last_thing_the_cell_can_do_today():
-    assert IMPLEMENTED[-1] is Step.GRASP
+def test_lifting_is_the_last_thing_the_cell_can_do_today():
+    assert IMPLEMENTED[-1] is Step.LIFT
+
+
+# The lift is the first motion planned with the workpiece attached, so the
+# grasp has to come immediately before it: there is no step in between that
+# could hand the object over.
+def test_the_grasp_comes_immediately_before_the_lift():
+    assert IMPLEMENTED.index(Step.GRASP) + 1 == IMPLEMENTED.index(Step.LIFT)

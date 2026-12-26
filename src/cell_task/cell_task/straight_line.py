@@ -1,7 +1,12 @@
-"""The straight line down onto the workpiece, and what counts as having made it.
+"""A straight line between two points, and what counts as having made it.
 
-No ROS import. A descent is two points, a resolution, and a rule about how much
-of it has to succeed before the motion is worth executing.
+No ROS import. A line is two points, a resolution, and a rule about how much of
+it has to succeed before the motion is worth executing.
+
+The same thing serves the descent onto a workpiece and the lift away with it,
+because the geometry does not care which way the tool is travelling. Only the
+reasons differ: a descent that solves part way stops short of the part, and a
+lift that solves part way leaves it hanging.
 
 Why this motion is different from every one before it
 -----------------------------------------------------
@@ -22,12 +27,12 @@ from dataclasses import dataclass
 Point = tuple[float, float, float]
 
 
-class InvalidDescent(ValueError):
-    """The descent cannot be attempted."""
+class InvalidLine(ValueError):
+    """The motion cannot be attempted."""
 
 
 @dataclass(frozen=True)
-class Descent:
+class StraightLine:
     """A straight move from `start` to `end`, in metres, in the scene frame."""
 
     start: Point
@@ -48,15 +53,15 @@ class Descent:
     def __post_init__(self) -> None:
         for name, triple in (("start", self.start), ("end", self.end)):
             if len(triple) != 3:
-                raise InvalidDescent(f"{name} needs three numbers")
+                raise InvalidLine(f"{name} needs three numbers")
             if not all(math.isfinite(v) for v in triple):
-                raise InvalidDescent(f"{name} holds a value that is not finite")
+                raise InvalidLine(f"{name} holds a value that is not finite")
         if self.max_step <= 0.0:
-            raise InvalidDescent("max_step must be a positive distance")
+            raise InvalidLine("max_step must be a positive distance")
         if not 0.0 < self.min_fraction <= 1.0:
-            raise InvalidDescent("min_fraction must be in (0, 1]")
+            raise InvalidLine("min_fraction must be in (0, 1]")
         if self.distance <= 0.0:
-            raise InvalidDescent("a descent has to cover some distance")
+            raise InvalidLine("a straight line has to cover some distance")
 
     @property
     def distance(self) -> float:
@@ -64,16 +69,25 @@ class Descent:
 
     @property
     def drop(self) -> float:
-        """How far the tool falls. Positive when the move goes downward."""
+        """How far the tool falls. Negative when the move goes upward."""
         return self.start[2] - self.end[2]
 
     @property
+    def rise(self) -> float:
+        """How far the tool climbs. Negative when the move goes downward."""
+        return -self.drop
+
+    @property
     def is_vertical(self) -> bool:
-        """True when the line is straight down, within a tenth of a millimetre."""
+        """True when the line only changes height, within a tenth of a millimetre.
+
+        Deliberately blind to direction. A lift is as vertical as a descent, and
+        a caller that needs to know which way it goes has `drop` and `rise`.
+        """
         return (
             math.isclose(self.start[0], self.end[0], abs_tol=1e-4)
             and math.isclose(self.start[1], self.end[1], abs_tol=1e-4)
-            and self.drop > 0.0
+            and abs(self.drop) > 1e-4
         )
 
     @property
@@ -90,15 +104,15 @@ class Descent:
     def accepts(self, fraction: float) -> bool:
         """Whether a reported fraction is enough to go ahead."""
         if not 0.0 <= fraction <= 1.0:
-            raise InvalidDescent(f"a fraction of {fraction} is not between 0 and 1")
+            raise InvalidLine(f"a fraction of {fraction} is not between 0 and 1")
         return fraction >= self.min_fraction
 
     def shortfall(self, fraction: float) -> float:
         """How far short of the end the solved path stops, in metres.
 
-        The number that is actually worth printing when a descent is refused:
-        'it solved to within 3 cm of the workpiece' says more than '0.73'.
+        The number that is actually worth printing when a motion is refused.
+        'It solved to within 3 cm of the workpiece' says more than '0.73'.
         """
         if not 0.0 <= fraction <= 1.0:
-            raise InvalidDescent(f"a fraction of {fraction} is not between 0 and 1")
+            raise InvalidLine(f"a fraction of {fraction} is not between 0 and 1")
         return self.distance * (1.0 - fraction)

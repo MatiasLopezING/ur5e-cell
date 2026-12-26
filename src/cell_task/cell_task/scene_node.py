@@ -33,7 +33,12 @@ import sys
 
 import rclpy
 from geometry_msgs.msg import Pose
-from moveit_msgs.msg import CollisionObject, PlanningScene, PlanningSceneComponents
+from moveit_msgs.msg import (
+    AttachedCollisionObject,
+    CollisionObject,
+    PlanningScene,
+    PlanningSceneComponents,
+)
 from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene
 from rclpy.node import Node
 from shape_msgs.msg import SolidPrimitive
@@ -74,6 +79,73 @@ def to_collision_object(box: Box, remove: bool = False) -> CollisionObject:
     # pose above is already world coordinates.
     obj.pose.orientation.w = 1.0
     return obj
+
+
+def to_attached_object(
+    name: str,
+    link: str,
+    touch_links,
+    weight: float = 0.0,
+    detach: bool = False,
+) -> AttachedCollisionObject:
+    """Hand an object in the world over to the robot, or hand it back.
+
+    The message carries no geometry and no pose, and that is not an omission.
+    With an ADD operation and empty shapes, MoveIt looks the name up in the
+    world, works out where it sits relative to `link` **from the robot's state
+    at that instant**, and then removes it from the world itself. Sending the
+    shape and a pose would mean computing that transform here, from a pose the
+    cell assumes rather than one the robot reports.
+
+    `touch_links` is what makes the grasp legal. Once the object is part of the
+    robot, the fingers closed around it are a self collision unless the links
+    allowed to touch it are named. `link` itself is always allowed, so only the
+    rest of the gripper needs listing.
+
+    A REMOVE operation on an attached object means detach, and MoveIt puts the
+    object back into the world where the robot is holding it.
+    """
+    attached = AttachedCollisionObject()
+    attached.link_name = link
+    attached.object.id = name
+    attached.object.operation = (
+        CollisionObject.REMOVE if detach else CollisionObject.ADD
+    )
+    attached.touch_links = list(touch_links)
+    attached.weight = float(weight)
+    return attached
+
+
+def apply_scene(node: Node, scene: PlanningScene, timeout: float = 10.0) -> bool:
+    """Send a planning scene diff and say whether MoveIt took it.
+
+    Used by scene_builder to put the world in place and by the motion nodes to
+    attach and detach, so there is one description of what going wrong looks
+    like rather than three.
+    """
+    client = node.create_client(ApplyPlanningScene, SERVICE)
+    try:
+        if not client.wait_for_service(timeout_sec=timeout):
+            node.get_logger().error(
+                f"{SERVICE} did not appear in {timeout:.0f} s. Is move_group running?"
+            )
+            return False
+
+        request = ApplyPlanningScene.Request()
+        request.scene = scene
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=timeout)
+
+        response = future.result()
+        if response is None:
+            node.get_logger().error(f"{SERVICE} never answered")
+            return False
+        if not response.success:
+            node.get_logger().error("MoveIt refused the planning scene")
+            return False
+        return True
+    finally:
+        node.destroy_client(client)
 
 
 def missing_objects(required, present) -> tuple[str, ...]:
@@ -131,7 +203,6 @@ class SceneBuilder(Node):
         self.declare_parameter("with_obstacle", False)
         self.declare_parameter("remove", False)
 
-        self._client = self.create_client(ApplyPlanningScene, SERVICE)
 
     def scene_from_parameters(self) -> Scene:
         """The cell's world, as the planner should see it.
@@ -164,13 +235,6 @@ class SceneBuilder(Node):
         return Scene(boxes=tuple(boxes))
 
     def apply(self, scene_to_apply: Scene, remove: bool, timeout: float = 10.0) -> bool:
-        if not self._client.wait_for_service(timeout_sec=timeout):
-            self.get_logger().error(
-                f"{SERVICE} did not appear in {timeout:.0f} s. "
-                "Is move_group running?"
-            )
-            return False
-
         scene = PlanningScene()
         # Without this the message is read as the whole scene, and everything
         # not mentioned in it — the robot's state included — is wiped.
@@ -178,15 +242,7 @@ class SceneBuilder(Node):
         scene.world.collision_objects = [
             to_collision_object(box, remove) for box in scene_to_apply.boxes
         ]
-
-        future = self._client.call_async(ApplyPlanningScene.Request(scene=scene))
-        rclpy.spin_until_future_complete(self, future, timeout_sec=timeout)
-
-        if future.result() is None:
-            self.get_logger().error(f"{SERVICE} never answered")
-            return False
-        if not future.result().success:
-            self.get_logger().error(f"{SERVICE} refused the scene")
+        if not apply_scene(self, scene, timeout):
             return False
 
         verb = "removed" if remove else "added"

@@ -15,6 +15,7 @@ from shape_msgs.msg import SolidPrimitive  # noqa: E402
 from cell_task.scene import Box  # noqa: E402
 from cell_task.scene_node import (  # noqa: E402
     missing_objects,
+    to_attached_object,
     to_collision_object,
 )
 
@@ -90,3 +91,41 @@ def test_asking_for_nothing_is_satisfied_by_anything():
 
 def test_extra_objects_in_the_scene_are_not_a_problem():
     assert missing_objects(["workpiece"], {"workpiece", "wall", "table"}) == ()
+
+
+# Handing the workpiece to the robot. The message carries no geometry and no
+# pose on purpose: with an ADD operation and empty shapes MoveIt looks the name
+# up in the world and works out where it sits relative to the link from the
+# robot's state at that instant, then takes it out of the world itself.
+def test_attaching_names_the_link_and_the_object_and_nothing_else():
+    a = to_attached_object("workpiece", "grasp_link", ["left_finger"], 0.125)
+    assert a.link_name == "grasp_link"
+    assert a.object.id == "workpiece"
+    assert a.object.operation == CollisionObject.ADD
+    assert a.weight == pytest.approx(0.125)
+
+
+def test_attaching_carries_no_geometry_so_moveit_uses_the_live_state():
+    a = to_attached_object("workpiece", "grasp_link", ["left_finger"])
+    assert list(a.object.primitives) == []
+    assert list(a.object.primitive_poses) == []
+
+
+# Once the object is part of the robot, the fingers closed around it are a
+# self collision unless these links are named. The tip link is allowed by
+# default and is deliberately not in the list.
+def test_the_gripper_links_are_allowed_to_touch_what_they_hold():
+    a = to_attached_object("workpiece", "grasp_link", ["gripper_palm", "left_finger"])
+    assert list(a.touch_links) == ["gripper_palm", "left_finger"]
+    assert "grasp_link" not in a.touch_links
+
+
+def test_detaching_is_a_remove_on_the_attached_object():
+    a = to_attached_object("workpiece", "grasp_link", (), detach=True)
+    assert a.object.operation == CollisionObject.REMOVE
+    assert a.object.id == "workpiece"
+    assert a.link_name == "grasp_link"
+
+
+def test_add_and_remove_are_not_the_same_number():
+    assert CollisionObject.ADD != CollisionObject.REMOVE

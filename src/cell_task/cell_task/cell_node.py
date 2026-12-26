@@ -23,12 +23,17 @@ import rclpy
 from rclpy.node import Node
 
 from moveit_msgs.action import MoveGroup
-from moveit_msgs.msg import MoveItErrorCodes
+from moveit_msgs.msg import MoveItErrorCodes, PlanningScene
 
 from cell_kinematics.msg import Manipulability
 
 from cell_task.grasp import Grasp
-from cell_task.scene_node import missing_objects, world_object_names
+from cell_task.scene_node import (
+    apply_scene,
+    missing_objects,
+    to_attached_object,
+    world_object_names,
+)
 
 MANIPULABILITY_TOPIC = "/manipulability_node/manipulability"
 
@@ -122,6 +127,15 @@ class CellNode(Node):
         self.tip_link = self.tf_prefix + self.declare_parameter("tip_link", "tool0").value
         self.frame = self.declare_parameter("frame", "world").value
         self.object_name = self.declare_parameter("object_name", "workpiece").value
+        # The gripper's own links. Once the workpiece belongs to the robot the
+        # fingers closed around it are a self collision, unless these are named
+        # as allowed to touch it. The tip link is always allowed and is not
+        # listed here.
+        self.gripper_links = list(
+            self.declare_parameter(
+                "gripper_links", ["gripper_palm", "left_finger", "right_finger"]
+            ).value
+        )
         return Grasp(
             object_centre=tuple(
                 self.declare_parameter("object_centre", [0.60, 0.0, 0.025]).value
@@ -261,6 +275,43 @@ class CellNode(Node):
             self.get_logger().error(f"The {what} failed: {describe(code)}")
             return None
         return result
+
+    def hold(self, name: str, weight: float = 0.0) -> bool:
+        """Hand the workpiece from the world to the robot.
+
+        Until this happens the planner sees a gripper closed around an
+        obstacle, which is a collision, and refuses to move the arm at all.
+        Afterwards the object travels with the tip link and is checked against
+        the table and the arm but not against the fingers holding it.
+        """
+        scene = PlanningScene()
+        scene.is_diff = True
+        scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects = [
+            to_attached_object(name, self.tip_link, self.gripper_links, weight)
+        ]
+        if not apply_scene(self, scene, self.server_timeout):
+            self.get_logger().error(f"Could not attach {name!r} to {self.tip_link!r}")
+            return False
+        self.get_logger().info(
+            f"{name!r} is attached to {self.tip_link!r} and travels with the arm "
+            f"from here, at {weight:.3f} kg."
+        )
+        return True
+
+    def let_go(self, name: str) -> bool:
+        """Hand the workpiece back to the world, where the robot left it."""
+        scene = PlanningScene()
+        scene.is_diff = True
+        scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects = [
+            to_attached_object(name, self.tip_link, (), detach=True)
+        ]
+        if not apply_scene(self, scene, self.server_timeout):
+            self.get_logger().error(f"Could not detach {name!r}")
+            return False
+        self.get_logger().info(f"{name!r} is back in the world.")
+        return True
 
     def require_in_scene(self, *names: str) -> bool:
         """Refuse unless the planner already knows about these objects.

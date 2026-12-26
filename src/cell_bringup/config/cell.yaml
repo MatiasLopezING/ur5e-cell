@@ -87,3 +87,16 @@
     # nothing, and a stall is the evidence that something is held.
     grip_position: 0.023
     grip_effort: 50.0
+
+    # The lift. Ten centimetres is enough to clear the table and short enough
+    # that a part which is slipping is still over the place it came from.
+    lift_height: 0.10
+
+    # What the arm is carrying once it holds the cube, for the planner. The
+    # same 0.125 kg the SDF gives it, from its own size and density.
+    object_mass: 0.125
+
+    # The gripper's links, allowed to touch what they hold. Without these the
+    # planner reads a closed gripper as the robot colliding with itself. The
+    # tip link is allowed by default and is not listed.
+    gripper_links: ["gripper_palm", "left_finger", "right_finger"]

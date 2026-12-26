@@ -33,14 +33,14 @@ from moveit_msgs.msg import MoveItErrorCodes
 from moveit_msgs.srv import GetCartesianPath
 
 from cell_task.cell_node import CellNode, describe, run_node
-from cell_task.descent import Descent, InvalidDescent
+from cell_task.straight_line import InvalidLine, StraightLine
 from cell_task.grasp import InvalidGrasp
 
 CARTESIAN_SERVICE = "/compute_cartesian_path"
 EXECUTE_ACTION = "/execute_trajectory"
 
 def build_cartesian_request(
-    descent: Descent,
+    descent: StraightLine,
     orientation: tuple[float, float, float, float],
     frame: str,
     group_name: str,
@@ -100,7 +100,7 @@ class DescentNode(CellNode):
             self.declare_parameter("revolute_jump_threshold", 0.5).value
         )
         gx, gy, gz = self.grasp.grasp_point
-        self.descent = Descent(
+        self.descent = StraightLine(
             start=self.grasp.approach_point,
             end=(gx, gy, gz + self._clearance),
             max_step=self._max_step,
@@ -183,7 +183,7 @@ class DescentNode(CellNode):
 
 
 def main(argv=None) -> int:
-    return run_node(DescentNode, (InvalidGrasp, InvalidDescent), argv)
+    return run_node(DescentNode, (InvalidGrasp, InvalidLine), argv)
 
 
 if __name__ == "__main__":

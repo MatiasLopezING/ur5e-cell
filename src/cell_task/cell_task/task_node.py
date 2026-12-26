@@ -32,7 +32,7 @@ from moveit_msgs.srv import GetCartesianPath
 
 from cell_task.approach_node import build_pose_goal
 from cell_task.cell_node import CellNode, run_node
-from cell_task.descent import Descent, InvalidDescent
+from cell_task.straight_line import InvalidLine, StraightLine
 from cell_task.descent_node import CARTESIAN_SERVICE, EXECUTE_ACTION, build_cartesian_request
 from cell_task.grasp import InvalidGrasp
 from cell_task.home_node import build_goal
@@ -43,7 +43,14 @@ GRIPPER_ACTION = "/gripper_controller/gripper_cmd"
 
 #: The steps this cell can actually perform today. Anything past these belongs
 #: to the rest of milestone 4 and is refused by name rather than faked.
-IMPLEMENTED = (Step.HOME, Step.LOCATE, Step.APPROACH, Step.DESCEND, Step.GRASP)
+IMPLEMENTED = (
+    Step.HOME,
+    Step.LOCATE,
+    Step.APPROACH,
+    Step.DESCEND,
+    Step.GRASP,
+    Step.LIFT,
+)
 
 
 class TaskNode(CellNode):
@@ -67,8 +74,10 @@ class TaskNode(CellNode):
         )
         self._jump = float(self.declare_parameter("revolute_jump_threshold", 0.5).value)
         self._grip = float(self.declare_parameter("grip_position", 0.023).value)
+        self._lift_height = float(self.declare_parameter("lift_height", 0.10).value)
+        self._object_mass = float(self.declare_parameter("object_mass", 0.125).value)
         self._grip_effort = float(self.declare_parameter("grip_effort", 50.0).value)
-        self._stop_after = str(self.declare_parameter("stop_after", "GRASP").value).upper()
+        self._stop_after = str(self.declare_parameter("stop_after", "LIFT").value).upper()
 
         self.home = HomePose.from_sequence(
             self.declare_parameter(
@@ -77,9 +86,17 @@ class TaskNode(CellNode):
         )
 
         gx, gy, gz = self.grasp.grasp_point
-        self.descent = Descent(
+        self.descent = StraightLine(
             start=self.grasp.approach_point,
             end=(gx, gy, gz + self._clearance),
+            max_step=self._max_step,
+            min_fraction=self._min_fraction,
+        )
+
+        lx, ly, lz = self.descent.end
+        self.lift = StraightLine(
+            start=self.descent.end,
+            end=(lx, ly, lz + self._lift_height),
             max_step=self._max_step,
             min_fraction=self._min_fraction,
         )
@@ -125,12 +142,18 @@ class TaskNode(CellNode):
             return Outcome(False, "arrived in a configuration too poor to descend from")
         return Outcome(True)
 
-    def _descend(self) -> Outcome:
+    def _straight(self, line: StraightLine, what: str) -> Outcome:
+        """Solve and execute one straight line. Serves the descent and the lift.
+
+        The geometry does not care which way the tool travels, so neither does
+        this. Only the sentence in a refusal differs, which is what `what` is
+        for.
+        """
         if not self._cartesian.wait_for_service(timeout_sec=self.server_timeout):
             return Outcome(False, f"{CARTESIAN_SERVICE} never answered")
 
         request = build_cartesian_request(
-            self.descent, self.grasp.orientation, self.frame, self.group_name,
+            line, self.grasp.orientation, self.frame, self.group_name,
             self.tip_link, self.velocity_scaling, self.acceleration_scaling, self._jump,
         )
         future = self._cartesian.call_async(request)
@@ -140,20 +163,31 @@ class TaskNode(CellNode):
             return Outcome(False, "the Cartesian path service never answered")
 
         fraction = response.fraction
-        if not self.descent.accepts(fraction):
-            short = self.descent.shortfall(fraction) * 100
+        if not line.accepts(fraction):
             return Outcome(
                 False,
-                f"only {fraction * 100:.1f} % of the line solved, stopping "
-                f"{short:.1f} cm short of the workpiece",
+                f"only {fraction * 100:.1f} % of the {what} solved, "
+                f"{line.shortfall(fraction) * 100:.1f} cm short of the end",
             )
 
-        self.get_logger().info(f"Solved {fraction * 100:.1f} % of the line.")
+        self.get_logger().info(f"Solved {fraction * 100:.1f} % of the {what}.")
         goal = ExecuteTrajectory.Goal()
         goal.trajectory = response.solution
-        if self.moveit_action(self._execute, goal, "descent") is None:
-            return Outcome(False, "the descent did not execute")
+        if self.moveit_action(self._execute, goal, what) is None:
+            return Outcome(False, f"the {what} did not execute")
         return Outcome(True)
+
+    def _descend(self) -> Outcome:
+        return self._straight(self.descent, "descent")
+
+    def _lift(self) -> Outcome:
+        """Take the workpiece up, with it now part of the robot.
+
+        This is the first motion the planner checks with the object attached,
+        so it is also the first one that can fail because of what the arm is
+        carrying rather than because of where the arm is.
+        """
+        return self._straight(self.lift, "lift")
 
     def _grasp(self) -> Outcome:
         """Close on the part, and read the result as evidence rather than status.
@@ -181,6 +215,8 @@ class TaskNode(CellNode):
             f"stalled={result.stalled}, reached_goal={result.reached_goal}"
         )
         if result.stalled:
+            if not self.hold(self.object_name, self._object_mass):
+                return Outcome(False, "the workpiece could not be attached to the arm")
             return Outcome(True)
         if result.reached_goal:
             return Outcome(
@@ -199,6 +235,7 @@ class TaskNode(CellNode):
             Step.APPROACH: self._approach,
             Step.DESCEND: self._descend,
             Step.GRASP: self._grasp,
+            Step.LIFT: self._lift,
         }.get(step)
 
     def run(self) -> int:
@@ -250,7 +287,7 @@ class TaskNode(CellNode):
 
 
 def main(argv=None) -> int:
-    return run_node(TaskNode, (InvalidGrasp, InvalidDescent, InvalidHomePose), argv)
+    return run_node(TaskNode, (InvalidGrasp, InvalidLine, InvalidHomePose), argv)
 
 
 if __name__ == "__main__":
