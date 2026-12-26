@@ -81,6 +81,13 @@
     obstacle_size: [0.08, 0.60, 0.40]
     obstacle_centre: [0.45, 0.00, 0.20]
 
+    # Where the part is set down. The same object, the same approach height
+    # and the same yaw as the pick: a second set of those would be a second
+    # opinion about one part. 0.65 m from the base axis, well inside the
+    # usable band, and 25 cm from where it started so the transfer is a
+    # transfer and not a nudge.
+    place_centre: [0.60, 0.25, 0.025]
+
     # The grasp. The half-opening commanded is tighter than half the cube, so
     # the cube is what stops the fingers. That matters for how the result is
     # read: a gripper that reaches its commanded position has closed on

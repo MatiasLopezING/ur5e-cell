@@ -55,10 +55,12 @@ planner knows where the workpiece is, approaches it, descends along a straight C
 closes the gripper on it, checking its own configuration before each move that needs one. It then
 attaches the cube to the robot and lifts it off the table: measured against Gazebo rather than
 against the planner, the cube rises 99.997 mm of the 100 mm asked for and keeps its grasp geometry
-to within four micrometres. What is missing is the rest of the cycle: transferring, releasing and
-retreating.
+to within four micrometres. From there it carries the cube across the cell, sets it down, lets go
+and returns to the pose it started in. What is missing is the last of the milestone's conditions:
+killing the plan part-way through should leave the task in `FAILED` with a readable reason rather
+than a stuck arm.
 
-**170 tests green** across five packages. The
+**172 tests green** across five packages. The
 [wiki](https://github.com/MatiasLopezING/ur5e-cell/wiki) holds the reasoning: the architecture, nine
 decision records, the course theory this is built on, two audits and the worklog. This file holds
 what you need to run it.
@@ -214,8 +216,9 @@ ros2 launch cell_bringup manipulability.launch.py   # so the configuration is ch
 ros2 launch cell_bringup task.launch.py
 ```
 
-That homes, locates, approaches, descends, grasps and lifts, and stops at the first step the cell
-cannot perform yet. `stop_after:=DESCEND` stops it earlier, and is how any single step is reached.
+That homes, locates, approaches, descends, grasps, lifts, transfers, releases and retreats — the
+whole cycle, ending at the pose it began in. `stop_after:=DESCEND` stops it earlier, and is how any
+single step is reached.
 
 Three of the steps also have a launch file of their own — `home.launch.py`, `approach.launch.py`,
 `descent.launch.py` — from when they were built one at a time. They run the same code through the
@@ -231,7 +234,8 @@ ros2 launch cell_bringup reset.launch.py
 
 Grasping attaches the workpiece to the robot, and attaching removes it from the planner's world —
 MoveIt working as designed. A second run of the sequence therefore finds an empty world and refuses
-at `LOCATE`. The reset hands the workpiece back, opens the jaws, lets the body settle and puts it
+at `LOCATE`. After a whole cycle there is a second reason: the cube is at the place now, not where
+the run expects to find it. The reset hands the workpiece back, opens the jaws, lets the body settle and puts it
 back where `cell.yaml` says it starts, in Gazebo and in the planning scene both. Before it existed,
 repeating a measurement meant restarting five processes, which in practice meant not repeating it.
 

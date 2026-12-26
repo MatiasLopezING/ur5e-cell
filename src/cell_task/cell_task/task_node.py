@@ -14,9 +14,11 @@ running it inside the sequence therefore exercise the same code.
     ros2 launch cell_bringup task.launch.py
     ros2 launch cell_bringup task.launch.py stop_after:=DESCEND
 
-The sequence runs to `stop_after` and reports success there, because the steps
-past the grasp are milestone 4's remaining work. Asking for one of those is
-not an error: the node says plainly which step it could not perform and stops.
+The sequence runs to `stop_after` and reports success there. Every step of the
+cycle is implemented, so the default runs the whole of it: home, locate,
+approach, descend, grasp, lift, transfer, release, retreat. A step the cell
+cannot perform is still refused by name rather than faked, which is what keeps
+milestone 6 honest when perception adds one.
 """
 
 from __future__ import annotations
@@ -34,15 +36,16 @@ from cell_task.approach_node import build_pose_goal
 from cell_task.cell_node import CellNode, run_node
 from cell_task.straight_line import InvalidLine, StraightLine
 from cell_task.descent_node import CARTESIAN_SERVICE, EXECUTE_ACTION, build_cartesian_request
-from cell_task.grasp import InvalidGrasp
+from cell_task.grasp import Grasp, InvalidGrasp
 from cell_task.home_node import build_goal
 from cell_task.homing import HomePose, InvalidHomePose
 from cell_task.task import Outcome, PickPlaceTask, Step
 
 GRIPPER_ACTION = "/gripper_controller/gripper_cmd"
 
-#: The steps this cell can actually perform today. Anything past these belongs
-#: to the rest of milestone 4 and is refused by name rather than faked.
+#: The steps this cell can perform. The whole sequence, as of the cycle being
+#: closed; the tuple stays because the driver loop refuses an unknown step by
+#: name rather than faking it, and milestone 6 will add steps before LOCATE.
 IMPLEMENTED = (
     Step.HOME,
     Step.LOCATE,
@@ -50,6 +53,9 @@ IMPLEMENTED = (
     Step.DESCEND,
     Step.GRASP,
     Step.LIFT,
+    Step.TRANSFER,
+    Step.RELEASE,
+    Step.RETREAT,
 )
 
 
@@ -74,10 +80,13 @@ class TaskNode(CellNode):
         )
         self._jump = float(self.declare_parameter("revolute_jump_threshold", 0.5).value)
         self._grip = float(self.declare_parameter("grip_position", 0.023).value)
+        self._open = float(self.declare_parameter("grip_open", 0.04).value)
         self._lift_height = float(self.declare_parameter("lift_height", 0.10).value)
         self._object_mass = float(self.declare_parameter("object_mass", 0.125).value)
         self._grip_effort = float(self.declare_parameter("grip_effort", 50.0).value)
-        self._stop_after = str(self.declare_parameter("stop_after", "LIFT").value).upper()
+        self._stop_after = str(
+            self.declare_parameter("stop_after", "RETREAT").value
+        ).upper()
 
         self.home = HomePose.from_sequence(
             self.declare_parameter(
@@ -97,6 +106,38 @@ class TaskNode(CellNode):
         self.lift = StraightLine(
             start=self.descent.end,
             end=(lx, ly, lz + self._lift_height),
+            max_step=self._max_step,
+            min_fraction=self._min_fraction,
+        )
+
+        # The same object, set down the same way, somewhere else. Size, the
+        # approach height and the yaw come from the pick rather than from new
+        # parameters: a second set would be a second opinion about one part.
+        # Grasp validates reach on construction, so a place outside the arm's
+        # usable band is refused here with a readable message rather than by
+        # the planner three motions later.
+        self.place = Grasp(
+            object_centre=tuple(
+                self.declare_parameter("place_centre", [0.60, 0.25, 0.025]).value
+            ),
+            object_size=self.grasp.object_size,
+            approach_height=self.grasp.approach_height,
+            yaw=self.grasp.yaw,
+            frame=self.frame,
+        )
+
+        px, py, pz = self.place.grasp_point
+        self.set_down = StraightLine(
+            start=self.place.approach_point,
+            end=(px, py, pz + self._clearance),
+            max_step=self._max_step,
+            min_fraction=self._min_fraction,
+        )
+
+        sx, sy, sz = self.set_down.end
+        self.retreat = StraightLine(
+            start=self.set_down.end,
+            end=(sx, sy, sz + self._lift_height),
             max_step=self._max_step,
             min_fraction=self._min_fraction,
         )
@@ -142,18 +183,23 @@ class TaskNode(CellNode):
             return Outcome(False, "arrived in a configuration too poor to descend from")
         return Outcome(True)
 
-    def _straight(self, line: StraightLine, what: str) -> Outcome:
-        """Solve and execute one straight line. Serves the descent and the lift.
+    def _straight(self, line: StraightLine, what: str, orientation=None) -> Outcome:
+        """Solve and execute one straight line.
 
+        All four of this cell's straight moves come through here: down onto
+        the part, up with it, down again over the place, and up away from it.
         The geometry does not care which way the tool travels, so neither does
-        this. Only the sentence in a refusal differs, which is what `what` is
-        for.
+        this. What differs is the sentence in a refusal, which is `what`, and
+        the orientation the tool holds along the way, which defaults to the
+        pick's because three of the four are the pick's.
         """
+        if orientation is None:
+            orientation = self.grasp.orientation
         if not self._cartesian.wait_for_service(timeout_sec=self.server_timeout):
             return Outcome(False, f"{CARTESIAN_SERVICE} never answered")
 
         request = build_cartesian_request(
-            line, self.grasp.orientation, self.frame, self.group_name,
+            line, orientation, self.frame, self.group_name,
             self.tip_link, self.velocity_scaling, self.acceleration_scaling, self._jump,
         )
         future = self._cartesian.call_async(request)
@@ -188,6 +234,70 @@ class TaskNode(CellNode):
         carrying rather than because of where the arm is.
         """
         return self._straight(self.lift, "lift")
+
+    def _transfer(self) -> Outcome:
+        """Carry the workpiece over the place, planning with it attached.
+
+        The first move whose plan has to find room for the part as well as for
+        the arm, over a distance rather than straight up. If the place is
+        somewhere the arm can reach but not while holding something, this is
+        the step that says so.
+        """
+        goal = build_pose_goal(
+            self.place, self.group_name, self.tip_link, self._pos_tol, self._rot_tol,
+            self._planning_time, self.velocity_scaling, self.acceleration_scaling,
+        )
+        if self.moveit_action(self._move, goal, "transfer") is None:
+            return Outcome(False, "the transfer did not complete")
+        if not self.fit_to_move("set the workpiece down from the pose it arrived in"):
+            return Outcome(False, "arrived over the place too poorly conditioned to descend")
+        return Outcome(True)
+
+    def _release(self) -> Outcome:
+        """Set the workpiece down, open the jaws, and hand it back to the world.
+
+        Lowering belongs to this step rather than to one of its own. Opening
+        the jaws from the transfer height would drop the part the whole
+        approach height, and a part that bounces is not a part that was
+        placed. Coming down to the same clearance the grasp used leaves it
+        resting on the table before anything lets go of it, so the release is
+        a release and not a fall.
+
+        The detach needs no correction afterwards. MoveIt puts a detached
+        object back into the world wherever the robot is holding it, and the
+        robot is holding it exactly over the place.
+        """
+        outcome = self._straight(self.set_down, "set-down", self.place.orientation)
+        if not outcome.ok:
+            return outcome
+
+        goal = GripperCommand.Goal()
+        goal.command.position = self._open
+        goal.command.max_effort = self._grip_effort
+        result = self.send_goal(self._gripper, goal, "release")
+        if result is None:
+            return Outcome(False, "the gripper never reported back")
+
+        self.get_logger().info(
+            f"Jaws at {result.position:.4f} m per finger "
+            f"({result.position * 2000:.1f} mm aperture), open around the part."
+        )
+        if not self.let_go(self.object_name):
+            return Outcome(False, "the workpiece could not be handed back to the world")
+        return Outcome(True)
+
+    def _retreat(self) -> Outcome:
+        """Up and clear of the part, then back to the pose the cycle began in.
+
+        The straight line first, because the jaws are open around the part and
+        a planned move from here could sweep them through it. Home second, and
+        through the same `_home` the sequence starts with, so the cell has one
+        description of where safe is rather than two that can drift.
+        """
+        outcome = self._straight(self.retreat, "retreat", self.place.orientation)
+        if not outcome.ok:
+            return outcome
+        return self._home()
 
     def _grasp(self) -> Outcome:
         """Close on the part, and read the result as evidence rather than status.
@@ -236,6 +346,9 @@ class TaskNode(CellNode):
             Step.DESCEND: self._descend,
             Step.GRASP: self._grasp,
             Step.LIFT: self._lift,
+            Step.TRANSFER: self._transfer,
+            Step.RELEASE: self._release,
+            Step.RETREAT: self._retreat,
         }.get(step)
 
     def run(self) -> int:
