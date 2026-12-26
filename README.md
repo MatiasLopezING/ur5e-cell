@@ -52,10 +52,13 @@ tests that run in under two seconds.
 
 Milestone 4 runs. One command homes the arm to a pose chosen by measurement, establishes that the
 planner knows where the workpiece is, approaches it, descends along a straight Cartesian line and
-closes the gripper on it, checking its own configuration before each move that needs one. What is
-missing is the second half of the cycle: lifting, transferring, releasing and retreating.
+closes the gripper on it, checking its own configuration before each move that needs one. It then
+attaches the cube to the robot and lifts it off the table: measured against Gazebo rather than
+against the planner, the cube rises 99.997 mm of the 100 mm asked for and keeps its grasp geometry
+to within four micrometres. What is missing is the rest of the cycle: transferring, releasing and
+retreating.
 
-**153 tests green** across five packages. The
+**160 tests green** across five packages. The
 [wiki](https://github.com/MatiasLopezING/ur5e-cell/wiki) holds the reasoning: the architecture, nine
 decision records, the course theory this is built on, two audits and the worklog. This file holds
 what you need to run it.
@@ -121,6 +124,9 @@ of damping the inverse, which is the remedy the course teaches.
 <div align="center">
 <img src="docs/img/grasp.png" alt="The gripper closed on the workpiece after the full sequence" width="520">
 <br><sub>The jaws closed on a 0.125 kg cube with real inertia and friction, at the end of a sequence that homed, located, approached, descended and grasped on its own.</sub>
+<br><br>
+<img src="docs/img/lift.png" alt="The arm holding the workpiece clear of the ground" width="520">
+<br><sub>The same cube 100 mm off the table, held by friction alone — DART builds no joint between the jaws and the part. Its shadow is the measurement the planner cannot give you: the planner counts the cube as held from the moment it is attached, whether or not the physics agrees.</sub>
 </div>
 
 A parallel-jaw gripper of the cell's own, in xacro, with two prismatic fingers. Not a Robotiq 2F-85,
@@ -208,8 +214,8 @@ ros2 launch cell_bringup manipulability.launch.py   # so the configuration is ch
 ros2 launch cell_bringup task.launch.py
 ```
 
-That homes, locates, approaches, descends and grasps, and stops at the first step the cell cannot
-perform yet. `stop_after:=DESCEND` stops it earlier. Each step is also a launch file of its own —
+That homes, locates, approaches, descends, grasps and lifts, and stops at the first step the cell
+cannot perform yet. `stop_after:=DESCEND` stops it earlier. Each step is also a launch file of its own —
 `home.launch.py`, `approach.launch.py`, `descent.launch.py` — running the same code through the
 same base class, which is why a step behaves identically alone or in the sequence.
 
@@ -254,7 +260,7 @@ src/cell_moveit_config/    the semantics the planner needs
 src/cell_task/             the task layer
   cell_task/task.py        the pick-and-place sequence, pure Python, no ROS
   cell_task/grasp.py       where to stop above a part, pure Python
-  cell_task/descent.py     the straight line down, pure Python
+  cell_task/straight_line.py  one straight line, travelled down or up, pure Python
   cell_task/cell_node.py   what the motion nodes share, in one place
   cell_task/*_node.py      the thin layers that talk to MoveIt
 src/cell_kinematics/       C++: forward kinematics, the Jacobian, manipulability
