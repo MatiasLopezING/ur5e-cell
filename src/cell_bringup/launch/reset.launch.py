@@ -29,6 +29,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -61,9 +62,15 @@ def generate_launch_description() -> LaunchDescription:
                 parameters=[
                     config_file,
                     {
-                        "use_sim_time": LaunchConfiguration("use_sim_time"),
-                        "world": LaunchConfiguration("world"),
-                        "settle_seconds": LaunchConfiguration("settle_seconds"),
+                        "use_sim_time": ParameterValue(
+                            LaunchConfiguration("use_sim_time"), value_type=bool
+                        ),
+                        "world": ParameterValue(
+                            LaunchConfiguration("world"), value_type=str
+                        ),
+                        "settle_seconds": ParameterValue(
+                            LaunchConfiguration("settle_seconds"), value_type=float
+                        ),
                     },
                 ],
             ),

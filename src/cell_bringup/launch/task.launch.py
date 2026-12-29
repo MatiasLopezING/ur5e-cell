@@ -41,6 +41,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -83,10 +84,18 @@ def generate_launch_description() -> LaunchDescription:
                 parameters=[
                     config_file,
                     {
-                        "use_sim_time": LaunchConfiguration("use_sim_time"),
-                        "stop_after": LaunchConfiguration("stop_after"),
-                        "grip_position": LaunchConfiguration("grip_position"),
-                        "lift_height": LaunchConfiguration("lift_height"),
+                        "use_sim_time": ParameterValue(
+                            LaunchConfiguration("use_sim_time"), value_type=bool
+                        ),
+                        "stop_after": ParameterValue(
+                            LaunchConfiguration("stop_after"), value_type=str
+                        ),
+                        "grip_position": ParameterValue(
+                            LaunchConfiguration("grip_position"), value_type=float
+                        ),
+                        "lift_height": ParameterValue(
+                            LaunchConfiguration("lift_height"), value_type=float
+                        ),
                     },
                 ],
             ),
