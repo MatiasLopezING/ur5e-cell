@@ -3,6 +3,9 @@ import pytest
 from cell_task.gazebo import (
     DEFAULT_TIMEOUT_MS,
     InvalidPlacement,
+    UnknownBody,
+    model_pose,
+    model_pose_argv,
     moved,
     set_pose_argv,
     set_pose_request,
@@ -67,3 +70,73 @@ def test_a_service_nobody_answers_is_not_a_move():
     # has to be read as a failure here or it passes for success.
     assert not moved("")
     assert not moved(None)
+
+
+#: Exactly what `gz model -m workpiece -p` printed after a lift on 29 December,
+#: kept verbatim. A parser checked against invented output is checked against
+#: nothing, and this is the one shape that has to keep working.
+REPORTED = """Requesting state for world [empty]...
+
+Model: [49]
+  - Name: workpiece
+  - Pose [ XYZ (m) ] [ RPY (rad) ]:
+    [0.600017 -0.000015 0.125545]
+    [-0.001009 0.000000 0.000000]
+"""
+
+
+def test_reading_a_pose_names_the_model():
+    assert model_pose_argv("workpiece") == ["gz", "model", "-m", "workpiece", "-p"]
+
+
+def test_a_body_has_to_be_named_to_be_read():
+    with pytest.raises(InvalidPlacement):
+        model_pose_argv("")
+
+
+def test_the_position_and_the_orientation_come_out_of_what_gazebo_printed():
+    position, rpy = model_pose(REPORTED)
+    assert position == (0.600017, -0.000015, 0.125545)
+    assert rpy == (-0.001009, 0.0, 0.0)
+
+
+def test_the_heading_s_own_brackets_are_not_mistaken_for_a_reading():
+    """`- Pose [ XYZ (m) ] [ RPY (rad) ]:` is brackets with no numbers in them.
+
+    A parser that took the first two bracketed things rather than the first two
+    bracketed triples would read the heading and report the position as the
+    orientation, which is a wrong answer and not an error.
+    """
+    position, _ = model_pose(REPORTED)
+    assert position[0] == 0.600017
+
+
+def test_an_exponent_is_still_a_number():
+    printed = (
+        "  - Pose [ XYZ (m) ] [ RPY (rad) ]:\n"
+        "    [6.0e-01 -1.5e-05 1.25545e-01]\n"
+        "    [0 0 0]\n"
+    )
+    position, rpy = model_pose(printed)
+    assert position == (0.6, -1.5e-05, 0.125545)
+    assert rpy == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        "",
+        "Requesting state for world [empty]...\n",
+        "  - Pose [ XYZ (m) ] [ RPY (rad) ]:\n    [0.1 0.2 0.3]\n",
+    ],
+    ids=["nothing at all", "no pose in it", "a position and no orientation"],
+)
+def test_a_reply_without_a_whole_pose_is_refused(printed):
+    """Silence and half an answer both have to be noticed.
+
+    A body Gazebo does not know, and a world nobody is running, both produce a
+    reply with no pose in it rather than an error. Parsing that into zeros would
+    put the part at the origin and the run would look merely surprising.
+    """
+    with pytest.raises(UnknownBody):
+        model_pose(printed)
