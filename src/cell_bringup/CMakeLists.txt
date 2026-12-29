@@ -14,6 +14,11 @@ if(BUILD_TESTING)
   # its LaunchDescription. Cheap, and it catches most typos before you wait
   # for Gazebo to start.
   ament_add_pytest_test(launch_files_are_valid test/test_launch_files.py)
+
+  # The world decides which physics engine runs, and both ways it can be wrong
+  # fail quietly: a world that declares one plugin of its own stops getting the
+  # default set, and an engine named wrongly falls back instead of being refused.
+  ament_add_pytest_test(world_names_the_engine test/test_worlds.py)
 endif()
 
 ament_package()
