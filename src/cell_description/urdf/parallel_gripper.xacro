@@ -123,12 +123,22 @@
         </xacro:if>
       </joint>
 
-      <!-- Fingers have to bite. Gazebo's default friction will not hold a part. -->
+      <!-- Fingers have to bite. Gazebo's default friction will not hold a part.
+           The coefficient is written once per engine dialect, because each
+           engine reads only its own and falls back to 1.0 otherwise. In
+           gz-physics 7 dartsim takes it from the ode element and
+           bullet-featherstone from the bullet element. A gripper described in
+           one dialect alone grips differently under the other engine, which
+           would turn a comparison of engines into a comparison of friction. -->
       <gazebo reference="${prefix}${name}_finger">
         <collision>
           <surface>
             <friction>
               <ode><mu>${friction}</mu><mu2>${friction}</mu2></ode>
+              <bullet>
+                <friction>${friction}</friction>
+                <friction2>${friction}</friction2>
+              </bullet>
             </friction>
             <contact><ode><kp>1e6</kp><kd>1.0</kd></ode></contact>
           </surface>

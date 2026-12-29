@@ -81,6 +81,17 @@
     obstacle_size: [0.08, 0.60, 0.40]
     obstacle_centre: [0.45, 0.00, 0.20]
 
+    # Coefficient of friction of the workpiece against whatever touches it.
+    # Written here rather than left to the generator's fallback, so that the
+    # number the measurements were taken with lives in the configuration and
+    # not in a default somebody has to go and read.
+    #
+    # Note the asymmetry, which is deliberate and is how every measurement so
+    # far was taken. The fingers carry 1.5 and the part carries 1.0. A pair of
+    # jaws holds a part by friction alone, so these two numbers together are a
+    # condition of the experiment rather than a detail of it.
+    workpiece_friction: 1.0
+
     # Where the part is set down. The same object, the same approach height
     # and the same yaw as the pick: a second set of those would be a second
     # opinion about one part. 0.65 m from the base axis, well inside the

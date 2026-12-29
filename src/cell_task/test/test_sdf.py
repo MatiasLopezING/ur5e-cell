@@ -70,6 +70,29 @@ def test_friction_reaches_both_directions_of_the_contact():
     assert float(ode.findtext("mu2")) == pytest.approx(1.4)
 
 
+def test_the_same_friction_reaches_both_engines():
+    """Each engine reads its own dialect and ignores the other.
+
+    dartsim takes the coefficient from the ode element and
+    bullet-featherstone from the bullet element; whichever is missing is not
+    an error, it is a silent fall back to 1.0. A body carrying only one
+    dialect therefore has one friction under one engine and another under the
+    other, and a comparison between the engines would be measuring that
+    instead of measuring the engines.
+    """
+    friction = ET.fromstring(box_sdf(CUBE, friction=1.4)).find(
+        "model/link/collision/surface/friction"
+    )
+    for dialect, mu, mu2 in (
+        ("ode", "mu", "mu2"),
+        ("bullet", "friction", "friction2"),
+    ):
+        element = friction.find(dialect)
+        assert element is not None, f"the {dialect} dialect is missing"
+        assert float(element.findtext(mu)) == pytest.approx(1.4)
+        assert float(element.findtext(mu2)) == pytest.approx(1.4)
+
+
 def test_the_body_is_described_at_the_origin():
     # Where it goes is given to `create` as -x -y -z, so it is not baked in
     # here and cannot disagree with the planning scene copy.

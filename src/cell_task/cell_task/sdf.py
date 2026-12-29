@@ -7,6 +7,20 @@ and they must not drift, so both are built from the one entry in cell.yaml.
 
 No ROS import here. Turning a box and a density into SDF is string formatting
 over arithmetic, and it is checked without a simulator.
+
+Why the friction is written twice
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Each physics engine reads friction from its own dialect of the surface
+element and ignores the others, so a body described in one dialect runs with
+whatever the other engine defaults to. In gz-physics 7, dartsim takes the
+coefficient from the ode element, and says so in a comment of its own at
+SDFFeatures.cc line 927. bullet-featherstone takes it from the bullet
+element, at SDFFeatures.cc line 1278, and never looks at the ode one; its
+default when the element is missing is 1.0.
+
+So the same coefficient is written in both dialects. Without that, swapping
+the engine silently changes the physics the measurement is about, and the
+comparison stops being a comparison of engines.
 """
 
 from __future__ import annotations
@@ -23,6 +37,11 @@ DEFAULT_DENSITY = 1000.0
 #: Gazebo's own default is 1.0. Grasping with a parallel jaw depends on this
 #: directly: the jaws hold the part by friction alone, so this is the first
 #: number to reach for when a grasp slips.
+#:
+#: Read `cell.yaml` rather than this when you want to know what the cell
+#: actually uses. This is the fallback, and a fallback that silently differs
+#: from the configuration is how a measurement comes to mean something other
+#: than what it says.
 DEFAULT_FRICTION = 1.0
 
 
@@ -93,7 +112,12 @@ def box_sdf(
         <geometry><box><size>{a:.6f} {b:.6f} {c:.6f}</size></box></geometry>
         <surface>
           <friction>
+            <!-- The same number twice, once per engine dialect. -->
             <ode><mu>{friction:.3f}</mu><mu2>{friction:.3f}</mu2></ode>
+            <bullet>
+              <friction>{friction:.3f}</friction>
+              <friction2>{friction:.3f}</friction2>
+            </bullet>
           </friction>
         </surface>
       </collision>
