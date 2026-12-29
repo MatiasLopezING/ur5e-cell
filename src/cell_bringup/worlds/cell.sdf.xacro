@@ -1,0 +1,118 @@
+<?xml version="1.0"?>
+<!--
+  The cell's world, with the physics engine chosen by argument.
+
+  Why this file exists at all. The engine cannot be selected from the command
+  line here, because ur_sim_control.launch.py builds its own gz_args and
+  exposes only world_file, so the only way in is the world's own description.
+  gz-sim reads the engine from the Physics plugin's engine element when no
+  PhysicsEnginePlugin component has been set, which is the case when nothing
+  passes the physics-engine flag (gz-sim 8, src/systems/physics/Physics.cc,
+  around line 954).
+
+  Why the world is still called empty. Every measurement taken so far
+  addressed /world/empty, and so do the reset node, the workpiece spawner and
+  every gz command in the worklog. Renaming it would make the new numbers
+  incomparable with the old ones for no gain. The name is a handle, not a
+  description.
+
+  What is copied from the stock empty.sdf and what is not. The physics step,
+  the four systems, the light and the ground plane are reproduced exactly,
+  because the baseline was measured in that world and a benchmark that quietly
+  changed the environment would be measuring the change. The long tutorial
+  comment at the top of the stock file is not reproduced.
+
+  What is added. The engine selection, and friction on the ground plane. The
+  ground was running on whatever each engine defaults to, which happens to be
+  1.0 in both, but a condition of an experiment should not live in a library's
+  fallback. ADR-010 carries the reasoning, and this is the same decision
+  applied to the third surface the part touches.
+-->
+<sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:arg name="engine" default="gz-physics-dartsim-plugin"/>
+  <xacro:arg name="ground_friction" default="1.0"/>
+
+  <world name="empty">
+
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin
+      filename="gz-sim-physics-system"
+      name="gz::sim::systems::Physics">
+      <engine>
+        <filename>$(arg engine)</filename>
+      </engine>
+    </plugin>
+    <plugin
+      filename="gz-sim-user-commands-system"
+      name="gz::sim::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="gz-sim-scene-broadcaster-system"
+      name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin
+      filename="gz-sim-contact-system"
+      name="gz::sim::systems::Contact">
+    </plugin>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <!-- The same number twice, once per engine dialect. -->
+              <ode>
+                <mu>$(arg ground_friction)</mu>
+                <mu2>$(arg ground_friction)</mu2>
+              </ode>
+              <bullet>
+                <friction>$(arg ground_friction)</friction>
+                <friction2>$(arg ground_friction)</friction2>
+              </bullet>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>
